@@ -1,0 +1,26 @@
+{% extends "scout/base.html" %}
+{% block title %}Import CSV{% endblock %}
+{% block content %}
+<div class="grid two">
+  <div class="card">
+    <h1 style="margin-bottom:1rem;">Import a CSV</h1>
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+      <button type="submit">Import</button>
+    </form>
+    {% if errors %}
+      <h3>Skipped rows</h3>
+      <ul class="errorlist">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2>Format</h2>
+    <p class="small">First row is the header. <strong>name</strong> and <strong>country</strong> (two-letter code) are required.</p>
+    <pre class="message">name,country,website,phone,city,address,category
+Bright Smile Dental,GB,brightsmile.co.uk,0161 000 0000,Manchester,1 High St M1 1AA,dentist
+Royal Kids Academy,NG,,0803 000 0000,Port Harcourt,,school</pre>
+    <p class="small muted">Rows that match an existing business (same website domain, or same name and city) update it instead of creating a duplicate.</p>
+  </div>
+</div>
+{% endblock %}

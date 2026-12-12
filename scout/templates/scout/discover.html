@@ -1,0 +1,52 @@
+{% extends "scout/base.html" %}
+{% block title %}Find businesses{% endblock %}
+{% block head %}{% if refresh %}<meta http-equiv="refresh" content="8">{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Find businesses</h1><div class="muted small">Three ways in: OpenStreetMap search, a CSV you built by hand, or new UK companies.</div></div>
+  <div class="actions">
+    <a class="btn secondary" href="{% url 'scout:import_csv' %}">Import CSV</a>
+    <a class="btn secondary" href="{% url 'scout:new_companies' %}">New UK companies</a>
+  </div>
+</div>
+<div class="grid two">
+  <div class="card">
+    <h2>Search OpenStreetMap</h2>
+    <form method="post" onsubmit="this.querySelector('button[type=submit]').disabled=true">
+      {% csrf_token %}
+      {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+      <button type="submit">Search and import</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Tips</h2>
+    <ul class="small">
+      <li>Pick one industry in one city. Narrow lists teach you that industry's problems faster.</li>
+      <li>Spell the area as OpenStreetMap does. Test it first at <a href="https://overpass-turbo.eu" target="_blank" rel="noopener">overpass-turbo.eu</a>.</li>
+      <li>Coverage varies. Busy cities in the UK are well mapped; many Nigerian businesses are missing. Fill gaps with a CSV you build from your own research.</li>
+      <li>The OpenStreetMap servers are shared and free. Searches run one at a time; if a server is busy the app waits and retries, then tries the next server.</li>
+      <li>Businesses without a website tag are imported too. They score as "No website".</li>
+    </ul>
+  </div>
+</div>
+
+<div class="card" style="margin-top:1rem;">
+  <h2>Recent jobs</h2>
+  {% if refresh %}<p class="muted small">This page refreshes every few seconds while a job is running.</p>{% endif %}
+  <table>
+    <thead><tr><th>Job</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.label }}</td>
+        <td><span class="badge {% if j.status == 'done' %}ok{% elif j.status == 'failed' %}hot{% elif j.active %}warm{% endif %}">{{ j.get_status_display }}</span></td>
+        <td class="small">{{ j.message }}</td>
+        <td class="small muted">{{ j.created_at|timesince }} ago</td>
+      </tr>
+    {% empty %}<tr><td colspan="4" class="muted">No jobs yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="small muted">If a job stays Queued, the worker is not running. Start it with <code>python manage.py run_huey -k thread -w 4 -f</code>, or set HUEY_IMMEDIATE=true in .env.</p>
+</div>
+{% endblock %}

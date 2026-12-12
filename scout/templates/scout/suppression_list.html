@@ -1,0 +1,26 @@
+{% extends "scout/base.html" %}
+{% block title %}Opt-outs{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Opt-outs (suppression list)</h1><div class="muted small">Anyone here is blocked from all outreach. Add a domain to block everyone at that business.</div></div></div>
+<div class="grid two">
+  <div class="card">
+    <table>
+      <thead><tr><th>Email or domain</th><th>Reason</th><th>Added</th><th></th></tr></thead>
+      <tbody>
+      {% for s in items %}
+        <tr><td>{{ s.value }}</td><td class="small">{{ s.reason }}</td><td class="small muted">{{ s.created_at|date:"j M Y" }}</td>
+          <td><form method="post">{% csrf_token %}<button class="secondary small" name="remove" value="{{ s.pk }}" onclick="return confirm('Only remove if they asked to hear from you again. Remove?')">Remove</button></form></td></tr>
+      {% empty %}<tr><td colspan="4" class="muted">Nobody has opted out yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Add</h2>
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+      <button type="submit">Add to list</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

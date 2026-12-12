@@ -1,0 +1,16 @@
+<div class="field">
+  <label for="id_subject">Subject</label>
+  <input type="text" name="subject" id="id_subject" class="input" maxlength="200" value="{{ subject }}">
+</div>
+<div class="field">
+  <label for="id_body">Message</label>
+  <textarea name="body" id="id_body" rows="14" class="input">{{ body }}</textarea>
+  <div class="help">Edit it so it reads like you wrote it for them. Keep the footer: it identifies you and offers an opt-out.</div>
+</div>
+{% if mailto %}<p><a class="btn secondary small" href="{{ mailto }}">Open in my mail app</a></p>{% endif %}
+{% if checks %}
+<h3>Pre-send checks</h3>
+<ul class="checks">
+  {% for c in checks %}<li class="{{ c.level }}">{% if c.level == "block" %}Blocked: {% elif c.level == "warn" %}Check: {% endif %}{{ c.message }}</li>{% endfor %}
+</ul>
+{% endif %}

@@ -1,0 +1,32 @@
+{% extends "scout/base.html" %}
+{% block title %}Template{% endblock %}
+{% block content %}
+<div class="grid two">
+  <div class="card">
+    <h1 style="margin-bottom:1rem;">{% if instance %}Edit template{% else %}New template{% endif %}</h1>
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+      <div class="actions">
+        <button type="submit">Save</button>
+        {% if instance %}<button class="danger" type="submit" name="delete" value="1" onclick="return confirm('Delete this template?')">Delete</button>{% endif %}
+      </div>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Placeholders</h2>
+    <dl class="kv small">
+      <dt>{business_name}</dt><dd>Business name</dd>
+      <dt>{city}</dt><dd>City</dd>
+      <dt>{top_finding}</dt><dd>Title of the highest-scoring finding</dd>
+      <dt>{top_finding_lower}</dt><dd>Same, starting lower case</dd>
+      <dt>{top_finding_detail}</dt><dd>What the checker saw</dd>
+      <dt>{finding_count}</dt><dd>Number of findings</dd>
+      <dt>{other_count}</dt><dd>Findings besides the top one</dd>
+      <dt>{audit_link}</dt><dd>Link to their audit page</dd>
+      <dt>{sender_name}</dt><dd>SENDER_NAME from .env</dd>
+    </dl>
+    <p class="small muted">Write plain text. No images or tracking pixels.</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "scout/base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="card" style="max-width:380px;margin:3rem auto;">
+  <h1>Log in</h1>
+  <p class="muted small">Create an account with <code>python manage.py createsuperuser</code>.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+    {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit">Log in</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Website check: {{ business.name }}</title>
+  <link rel="stylesheet" href="{% static 'scout/app.css' %}">
+</head>
+<body>
+<div class="audit">
+  <p class="muted small">Free website check</p>
+  <h1>{{ business.name }}</h1>
+  <p class="muted">{{ business.website|default:"No website found" }} &middot; checked {{ run.created_at|date:"j F Y" }}</p>
+
+  {% if findings %}
+    <p>We found <strong>{{ findings|length }}</strong> thing{{ findings|length|pluralize }} worth fixing. The most important come first.</p>
+    {% for f in findings %}
+      <div class="item">
+        <h2>{{ forloop.counter }}. {{ f.title }}</h2>
+        {% if f.detail %}<p><strong>What we saw:</strong> {{ f.detail }}</p>{% endif %}
+        {% if f.info %}
+          <p><strong>Why it matters:</strong> {{ f.info.why }}</p>
+          <p><strong>What fixing it involves:</strong> {{ f.info.fix }}</p>
+        {% endif %}
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="item"><p>No issues found in this check. Nice work.</p></div>
+  {% endif %}
+
+  <div class="item">
+    <h2>Quick facts</h2>
+    <dl class="kv">
+      <dt>Loads</dt><dd>{{ run.reachable|yesno:"Yes,No" }}</dd>
+      <dt>HTTPS</dt><dd>{{ run.https_ok|yesno:"Yes,No" }}</dd>
+      <dt>Certificate expires</dt><dd>{{ run.ssl_expires|date:"j M Y"|default:"Not checked" }}</dd>
+      <dt>Response time</dt><dd>{% if run.response_ms is not None %}{{ run.response_ms }} ms{% else %}Not measured{% endif %}</dd>
+      <dt>Mobile speed score (Google)</dt><dd>{% if run.pagespeed_mobile is not None %}{{ run.pagespeed_mobile }}/100{% else %}Not measured{% endif %}</dd>
+    </dl>
+  </div>
+
+  <p class="no-print"><a class="btn secondary" href="{% url 'scout:audit_pdf' lead.audit_token %}">Download as PDF</a></p>
+
+  <p class="small muted">
+    Prepared by {{ sender.SENDER_NAME|default:"an independent developer" }}{% if sender.SENDER_BUSINESS %}, {{ sender.SENDER_BUSINESS }}{% endif %}{% if sender.SENDER_WEBSITE %} (<a href="{{ sender.SENDER_WEBSITE }}">{{ sender.SENDER_WEBSITE }}</a>){% endif %}{% if sender.SENDER_EMAIL %}, {{ sender.SENDER_EMAIL }}{% endif %}.
+    Based on publicly visible information from the homepage and Google PageSpeed Insights at the time of checking.
+    {% if sender.PRIVACY_NOTICE_URL %}<a href="{{ sender.PRIVACY_NOTICE_URL }}">How your details are handled</a>.{% endif %}
+    Business data may include information &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.
+  </p>
+</div>
+</body>
+</html>

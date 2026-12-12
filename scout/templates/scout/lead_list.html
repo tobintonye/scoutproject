@@ -1,0 +1,50 @@
+{% extends "scout/base.html" %}
+{% load scout_extras %}
+{% block title %}Leads{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Leads</h1><div class="muted small">{{ page.paginator.count }} match{{ page.paginator.count|pluralize:"es" }}, highest score first</div></div>
+  <div class="actions"><a class="btn secondary" href="{% url 'scout:business_create' %}">Add business</a></div>
+</div>
+
+<form method="get" class="filters card">
+  {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+  <button type="submit">Filter</button>
+</form>
+
+<form method="post" action="{% url 'scout:bulk_check' %}" class="card">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <div class="actions" style="margin-bottom:.5rem;">
+    <button class="secondary small" type="submit">Check selected websites</button>
+    <span class="muted small">Re-runs the website checks for the ticked leads.</span>
+  </div>
+  <table>
+    <thead><tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=lead]').forEach(c=>c.checked=this.checked)"></th><th>Business</th><th>Category</th><th>Location</th><th>Type</th><th>Status</th><th>Score</th><th>Checked</th></tr></thead>
+    <tbody>
+    {% for lead in page %}
+      <tr>
+        <td><input type="checkbox" name="lead" value="{{ lead.pk }}"></td>
+        <td><a href="{{ lead.get_absolute_url }}">{{ lead.business.name }}</a><div class="muted small">{{ lead.business.website|default:"No website" }}</div></td>
+        <td class="small">{{ lead.business.category }}</td>
+        <td class="small">{{ lead.business.city }} {{ lead.business.country }}</td>
+        <td class="small">{{ lead.business.get_company_type_display }}</td>
+        <td><span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span></td>
+        <td><span class="badge {{ lead.score|band }}">{{ lead.score }}</span></td>
+        <td class="small muted">{% if lead.last_checked_at %}{{ lead.last_checked_at|date:"j M" }}{% else %}Never{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8" class="muted">No leads match.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</form>
+
+{% if page.paginator.num_pages > 1 %}
+<div class="pagination">
+  {% if page.has_previous %}<a href="?{{ querystring }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  <span class="muted small">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?{{ querystring }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

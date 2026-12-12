@@ -1,0 +1,26 @@
+{% extends "scout/base.html" %}
+{% block title %}New UK companies{% endblock %}
+{% block content %}
+<div class="grid two">
+  <div class="card">
+    <h1 style="margin-bottom:1rem;">New UK companies</h1>
+    {% if not has_key %}
+      <ul class="checks"><li class="warn">Add a free key from developer.company-information.service.gov.uk as COMPANIES_HOUSE_API_KEY in .env, then restart the server.</li></ul>
+    {% endif %}
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}{% include "scout/_field.html" %}{% endfor %}
+      <button type="submit" {% if not has_key %}disabled{% endif %}>Fetch companies</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>How to use this</h2>
+    <ul class="small">
+      <li>Newly incorporated companies often need a website, email and booking or invoicing tools.</li>
+      <li>They are all limited companies or LLPs, so the UK B2B email rules apply.</li>
+      <li>Most have no published contact details yet. Search for their website or social pages by hand, and add a contact only when the business itself has published one.</li>
+      <li>Directors are private people. Do not contact them at home addresses or personal accounts.</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}
