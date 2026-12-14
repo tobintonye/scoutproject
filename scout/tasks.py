@@ -67,11 +67,13 @@ def _discover(job, area, key, value, country, limit, category, check_after, radi
     cfg = settings.SCOUT
     if job:
         job.mark(Job.Status.RUNNING, "Searching OpenStreetMap...")
+    report = {}
     try:
         rows = overpass.fetch(
             area, key, value,
             country=country, limit=limit, category=category,
             endpoints=cfg["OVERPASS_URLS"], user_agent=cfg["USER_AGENT"], radius_km=radius_km,
+            report=report,
         )
     except overpass.OverpassError as exc:
         if job:
@@ -79,10 +81,13 @@ def _discover(job, area, key, value, country, limit, category, check_after, radi
         return 0, 0
     created, updated, ids = upsert_businesses(rows, Business.Source.OSM)
     log.info("Discovery %s=%s in %s: %s new, %s updated", key, value, area, created, updated)
+    source = f" Answered by {report['server']}." if report.get("server") else ""
+    if report.get("failures"):
+        source += " Other servers: " + "; ".join(report["failures"]) + "."
     if not rows:
         if job:
             job.mark(Job.Status.DONE, "No businesses found. Check the area spelling (as OpenStreetMap writes it) and the country "
-                                      "code, try a bigger distance, or another business type. Some places are barely mapped.")
+                                      "code, try a bigger distance, or another business type. Some places are barely mapped." + source)
         return 0, 0
     if check_after and ids:
         if job:
@@ -90,7 +95,7 @@ def _discover(job, area, key, value, country, limit, category, check_after, radi
         run_checks(ids)
     if job:
         checked = " and checked their websites" if check_after and ids else ""
-        job.mark(Job.Status.DONE, f"Found {len(rows)} businesses ({created} new, {updated} updated){checked}.")
+        job.mark(Job.Status.DONE, f"Found {len(rows)} businesses ({created} new, {updated} updated){checked}.{source}")
     return created, updated
 
 

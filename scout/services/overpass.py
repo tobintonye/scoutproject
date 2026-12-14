@@ -4,8 +4,11 @@ Data (c) OpenStreetMap contributors, licensed under the ODbL. The app shows
 this attribution wherever OSM data appears.
 
 Default servers (set OVERPASS_URLS in .env to change them):
-- overpass.private.coffee: public, no rate limit; tell them before large-scale use.
-- ovp.dresel.systems: free, no key, up to 4 parallel queries per IP.
+- overpass.private.coffee: worldwide data, no rate limit; tell them before
+  large-scale use.
+- ovp.dresel.systems: free, no key, one database per continent. Any URL on
+  this host is rewritten to the right continent for the country searched
+  (its main /api/ path holds Europe only).
 The main overpass-api.de server is for OSM community use and its policy
 discourages apps like this one, so it is not in the default list.
 """
@@ -16,6 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .regions import DRESEL_PATHS, continent_of
 from .urls import normalize_url
 
 log = logging.getLogger("scout.overpass")
@@ -167,41 +171,72 @@ def _plain_reason(exc):
     return str(exc)
 
 
+def resolve_endpoints(endpoints, country=""):
+    """Point regional servers at the right continent; drop them if the country is unknown.
+
+    Returns a list of (endpoint, note) pairs. Notes explain skipped servers.
+    """
+    if isinstance(endpoints, str):
+        endpoints = [e.strip() for e in endpoints.split(",") if e.strip()]
+    resolved, notes = [], []
+    continent = continent_of(country)
+    for endpoint in endpoints:
+        parts = urlsplit(endpoint)
+        if parts.hostname == "ovp.dresel.systems":
+            if not continent:
+                notes.append(f"ovp.dresel.systems skipped: no region known for country '{country or '?'}'")
+                continue
+            endpoint = f"{parts.scheme}://{parts.netloc}{DRESEL_PATHS[continent]}"
+        if endpoint not in resolved:
+            resolved.append(endpoint)
+    return resolved, notes
+
+
 def fetch(area, key, value, *, country="", limit=200, endpoints, user_agent, category="",
-          client=None, attempts=3, sleep=time.sleep, radius_km=10):
+          client=None, attempts=3, sleep=time.sleep, radius_km=10, report=None):
     """Run the query and return importer rows.
 
     Tries each endpoint in order. Busy answers (429, 502, 503, 504), error
     pages, failed queries and timeouts are retried with a growing pause before
     moving to the next endpoint. Raises OverpassError if all of them fail.
+
+    report: optional dict, filled with "server" (the one that answered) and
+    "failures" (what went wrong on the others), for showing in the app.
     """
-    if isinstance(endpoints, str):
-        endpoints = [endpoints]
+    endpoints, notes = resolve_endpoints(endpoints, country)
     query = build_query(area, key, value, country, limit, radius_km=radius_km)
     own_client = client is None
     client = client or httpx.Client(timeout=120, headers={"User-Agent": user_agent})
-    failures = []
+    failures = list(notes)
+    if report is not None:
+        report["failures"] = failures
+        report["server"] = ""
     try:
         for endpoint in endpoints:
             host = urlsplit(endpoint).hostname
+            label = host + (urlsplit(endpoint).path.replace("/interpreter", "") if host == "ovp.dresel.systems" else "")
             for attempt in range(1, attempts + 1):
                 try:
                     resp = client.post(endpoint, data={"data": query})
                     resp.raise_for_status()
                     data = _read(resp)
                     rows = parse_elements(data, country=country, area=area, category=category or value)
-                    log.info("Overpass %s answered with %s businesses", host, len(rows))
+                    log.info("Overpass %s answered with %s businesses", label, len(rows))
+                    if report is not None:
+                        report["server"] = label
                     return rows
                 except (httpx.HTTPError, BadAnswer) as exc:
                     retryable = isinstance(exc, (BadAnswer, httpx.TimeoutException, httpx.TransportError)) or (
                         isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in RETRY_STATUSES
                     )
-                    log.warning("Overpass %s attempt %s failed: %s", host, attempt, _plain_reason(exc))
+                    log.warning("Overpass %s attempt %s failed: %s", label, attempt, _plain_reason(exc))
                     if not retryable or attempt == attempts:
-                        failures.append(f"{host}: {_plain_reason(exc)}")
+                        failures.append(f"{label}: {_plain_reason(exc)}")
                         break
                     sleep(5 * attempt)
     finally:
         if own_client:
             client.close()
+    if not endpoints:
+        failures.append("no map server configured for this country")
     raise OverpassError("All OpenStreetMap servers failed. " + "; ".join(failures) + ". Try again in a few minutes.")
