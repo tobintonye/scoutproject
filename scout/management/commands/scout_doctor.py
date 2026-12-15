@@ -99,8 +99,8 @@ class Command(BaseCommand):
         place_query = (
             "[out:json][timeout:25];"
             f'area["ISO3166-1"="{country}"]["admin_level"="2"]->.c;'
-            f'(node["place"]["name"="{area}"](area.c);'
-            f'relation["boundary"="administrative"]["name"="{area}"](area.c););'
+            f'(node["place"]{overpass._name_filter(area)}(area.c);'
+            f'relation["boundary"="administrative"]{overpass._name_filter(area)}(area.c););'
             "out tags 10;"
         )
         any_rows = any_answer = False

@@ -3,21 +3,24 @@
 Data (c) OpenStreetMap contributors, licensed under the ODbL. The app shows
 this attribution wherever OSM data appears.
 
-Default servers (set OVERPASS_URLS in .env to change them):
-- overpass.private.coffee: worldwide data, no rate limit; tell them before
-  large-scale use.
+Default servers, in the order tried (set OVERPASS_URLS in .env to change them):
 - ovp.dresel.systems: free, no key, one database per continent. Any URL on
   this host is rewritten to the right continent for the country searched
   (its main /api/ path holds Europe only).
+- overpass.private.coffee: worldwide data, no rate limit; tell them before
+  large-scale use.
+A server that fails is tried last for the next 15 minutes.
 The main overpass-api.de server is for OSM community use and its policy
 discourages apps like this one, so it is not in the default list.
 """
 
 import logging
+import re
 import time
 from urllib.parse import urlsplit
 
 import httpx
+from bs4 import BeautifulSoup
 
 from .regions import DRESEL_PATHS, continent_of
 from .urls import normalize_url
@@ -60,6 +63,23 @@ def _quote(value):
 PLACE_TYPES = "^(city|town|village|suburb|quarter|neighbourhood)$"
 
 
+def clean_place_name(name):
+    """Tidy a typed place name so it matches the map's spelling.
+
+    Map names are matched exactly, capitals included. Names typed all in
+    lowercase or all in capitals ("port harcourt", "LAGOS") are turned into
+    normal capitalisation; anything else is kept as typed ("McAllen").
+    """
+    name = " ".join((name or "").split())
+    if name and (name.islower() or name.isupper()):
+        name = re.sub(r"(^|[\s/\-(])([a-z])", lambda m: m.group(1) + m.group(2).upper(), name.lower())
+    return name
+
+
+def _name_filter(name):
+    return f'["name"={_quote(clean_place_name(name))}]'
+
+
 def build_query(area, key, value, country="", limit=200, timeout=60, radius_km=10):
     """Overpass QL for every node/way/relation with key=value in or near a named place.
 
@@ -76,10 +96,10 @@ def build_query(area, key, value, country="", limit=200, timeout=60, radius_km=1
     if country:
         lines.append(f'area["ISO3166-1"={_quote(country.upper())}]["admin_level"="2"]->.c;')
         country_filter = "(area.c)"
-    lines.append(f'area["name"={_quote(area)}]["boundary"="administrative"]->.a;')
+    lines.append(f'area{_name_filter(area)}["boundary"="administrative"]->.a;')
     if radius_km:
         # Kept outside the union so the place points are not returned as results.
-        lines.append(f'node["place"~"{PLACE_TYPES}"]["name"={_quote(area)}]{country_filter}->.p;')
+        lines.append(f'node["place"~"{PLACE_TYPES}"]{_name_filter(area)}{country_filter}->.p;')
     tag = f'nwr[{_quote(key)}={_quote(value)}]["name"]'
     lines.append("(")
     lines.append(f"  {tag}(area.a){country_filter};")
@@ -126,7 +146,34 @@ RETRY_STATUSES = {429, 502, 503, 504}
 
 
 class BadAnswer(Exception):
-    """The server answered, but not with usable results (error page or query error)."""
+    """The server answered, but not with usable results (error page or query error).
+
+    retry_here: True when waiting and asking the same server again may help
+    (rate limit, busy, timeout). False when that server cannot run the query,
+    so the next server should be tried straight away.
+    """
+
+    def __init__(self, message, retry_here=False):
+        super().__init__(message)
+        self.retry_here = retry_here
+
+
+BUSY_WORDS = ("rate_limited", "rate limit", "too many", "timeout", "timed out", "try again", "dispatcher", "busy")
+
+
+def _error_page_text(text):
+    """Pull the human-readable message out of an Overpass HTML/XML error page."""
+    try:
+        soup = BeautifulSoup(text, "html.parser")
+        parts = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+        message = " ".join(p for p in parts if p) or soup.get_text(" ", strip=True)
+    except Exception:
+        message = text
+    message = " ".join((message or "").split()).replace(" :", ":")
+    marker = message.lower().find("error")
+    if marker > 0:
+        message = message[marker:]
+    return message[:240]
 
 
 def _snippet(text, size=160):
@@ -144,10 +191,13 @@ def _read(resp):
     try:
         data = resp.json()
     except ValueError:
-        raise BadAnswer(f"sent an error page instead of results ({_snippet(resp.text) or 'empty answer'})")
+        message = _error_page_text(resp.text) or "empty answer"
+        busy = any(word in message.lower() for word in BUSY_WORDS)
+        raise BadAnswer(f"sent an error page: {message}", retry_here=busy)
     remark = str(data.get("remark") or "")
     if any(word in remark.lower() for word in ("error", "timed out", "timeout", "out of memory", "abort")):
-        raise BadAnswer(f"query failed on the server ({_snippet(remark)})")
+        busy = any(word in remark.lower() for word in BUSY_WORDS)
+        raise BadAnswer(f"query failed on the server ({_snippet(remark)})", retry_here=busy)
     if "elements" not in data:
         raise BadAnswer("answer had no results list")
     return data
@@ -169,6 +219,23 @@ def _plain_reason(exc):
     if isinstance(exc, httpx.HTTPError):
         return f"connection failed ({type(exc).__name__})"
     return str(exc)
+
+
+# Servers that failed recently are tried last for a while, so one broken
+# server does not slow every search down. Kept per process.
+COOLDOWN_SECONDS = 15 * 60
+_cooldown = {}
+
+
+def _mark_failed(endpoint):
+    _cooldown[endpoint] = time.time() + COOLDOWN_SECONDS
+
+
+def _order_by_health(endpoints):
+    now = time.time()
+    healthy = [e for e in endpoints if _cooldown.get(e, 0) <= now]
+    resting = [e for e in endpoints if _cooldown.get(e, 0) > now]
+    return healthy + resting
 
 
 def resolve_endpoints(endpoints, country=""):
@@ -203,7 +270,9 @@ def fetch(area, key, value, *, country="", limit=200, endpoints, user_agent, cat
     report: optional dict, filled with "server" (the one that answered) and
     "failures" (what went wrong on the others), for showing in the app.
     """
+    area = clean_place_name(area)
     endpoints, notes = resolve_endpoints(endpoints, country)
+    endpoints = _order_by_health(endpoints)
     query = build_query(area, key, value, country, limit, radius_km=radius_km)
     own_client = client is None
     client = client or httpx.Client(timeout=120, headers={"User-Agent": user_agent})
@@ -224,14 +293,19 @@ def fetch(area, key, value, *, country="", limit=200, endpoints, user_agent, cat
                     log.info("Overpass %s answered with %s businesses", label, len(rows))
                     if report is not None:
                         report["server"] = label
+                    _cooldown.pop(endpoint, None)
                     return rows
                 except (httpx.HTTPError, BadAnswer) as exc:
-                    retryable = isinstance(exc, (BadAnswer, httpx.TimeoutException, httpx.TransportError)) or (
-                        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in RETRY_STATUSES
-                    )
+                    if isinstance(exc, BadAnswer):
+                        retryable = exc.retry_here
+                    else:
+                        retryable = isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) or (
+                            isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in RETRY_STATUSES
+                        )
                     log.warning("Overpass %s attempt %s failed: %s", label, attempt, _plain_reason(exc))
                     if not retryable or attempt == attempts:
                         failures.append(f"{label}: {_plain_reason(exc)}")
+                        _mark_failed(endpoint)
                         break
                     sleep(5 * attempt)
     finally:
