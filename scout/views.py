@@ -16,11 +16,12 @@ from django.views.decorators.http import require_POST
 
 from . import tasks
 from .forms import (
+    PersonForm,
     BusinessForm, ContactForm, CsvImportForm, DiscoverForm, LeadFilterForm, LeadUpdateForm,
     NewCompaniesForm, OutreachForm, SuppressionForm, TemplateForm,
 )
-from .models import Business, CheckRun, Contact, Job, Lead, MessageTemplate, OutreachMessage, Suppression
-from .services import compliance, outreach
+from .models import Business, CheckRun, Contact, Job, Lead, Opportunity, Person, MessageTemplate, OutreachMessage, Suppression
+from .services import compliance, funnel, outreach
 from .services.companies_house import SIC_PRESETS, CompaniesHouse, confirm_business, rows_from_new_companies
 from .services.importer import parse_csv, upsert_businesses
 from .services.overpass import PRESETS
@@ -64,8 +65,30 @@ def dashboard(request):
         "sent_today": OutreachMessage.objects.filter(sent_at__date=today).count(),
         "daily_limit": settings.SCOUT["DAILY_SEND_LIMIT"],
         "worker_mode": "immediate" if settings.HUEY.immediate else "background worker",
+        "week": funnel.week_report(),
+        "top_opportunities": Opportunity.objects.filter(status=Opportunity.Status.NEW).order_by("-score", "-posted_at")[:6],
+        "calls": Lead.objects.select_related("business").filter(discovery_call_at__gte=timezone.now()).order_by("discovery_call_at")[:5],
     }
     return render(request, "scout/dashboard.html", context)
+
+
+def decision_maker_links(business):
+    """Search links to find decision-makers by hand. Nothing is collected automatically."""
+    from urllib.parse import quote_plus
+
+    name = business.name
+    links = [
+        ("Google: founders and leaders",
+         "https://www.google.com/search?q=" + quote_plus(f'"{name}" (founder OR CEO OR CTO OR "managing director" OR "head of")')),
+        ("LinkedIn: people at the company", "https://www.linkedin.com/search/results/people/?keywords=" + quote_plus(name)),
+    ]
+    if business.website:
+        links.append(("Their website: about or team page",
+                      "https://www.google.com/search?q=" + quote_plus(f"site:{business.domain} (about OR team OR leadership)")))
+    if business.country == "GB" and business.company_number:
+        links.append(("Companies House: directors",
+                      f"https://find-and-update.company-information.service.gov.uk/company/{business.company_number}/officers"))
+    return links
 
 
 @login_required
@@ -108,6 +131,7 @@ def lead_detail(request, pk):
     lead = get_object_or_404(Lead.objects.select_related("business"), pk=pk)
     business = lead.business
     update_form = LeadUpdateForm(instance=lead)
+    person_form = PersonForm()
     contact_form = ContactForm(initial={"source_url": (lead.latest_run.contact_page_url if lead.latest_run else "") or business.website})
     outreach_form = OutreachForm(lead=lead)
     checks = None
@@ -118,6 +142,7 @@ def lead_detail(request, pk):
             update_form = LeadUpdateForm(request.POST, instance=lead)
             if update_form.is_valid():
                 update_form.save()
+                funnel.record_research(lead)
                 messages.success(request, "Lead updated.")
                 return redirect(lead)
         elif action == "add_contact":
@@ -126,8 +151,21 @@ def lead_detail(request, pk):
                 contact = contact_form.save(commit=False)
                 contact.business = business
                 contact.save()
+                funnel.record_research(lead)
                 messages.success(request, "Contact added.")
                 return redirect(lead)
+        elif action == "add_person":
+            person_form = PersonForm(request.POST)
+            if person_form.is_valid():
+                person = person_form.save(commit=False)
+                person.business = business
+                person.save()
+                messages.success(request, f"{person.name} added as a decision-maker.")
+                return redirect(lead)
+        elif action == "delete_person":
+            Person.objects.filter(pk=request.POST.get("person_id"), business=business).delete()
+            messages.success(request, "Decision-maker removed.")
+            return redirect(lead)
         elif action == "delete_contact":
             Contact.objects.filter(pk=request.POST.get("contact_id"), business=business).delete()
             messages.success(request, "Contact removed.")
@@ -182,6 +220,10 @@ def lead_detail(request, pk):
         "checks": checks,
         "audit_url": outreach.audit_link(lead),
         "has_ch_key": bool(settings.SCOUT["COMPANIES_HOUSE_API_KEY"]),
+        "people": business.people.all(),
+        "person_form": person_form,
+        "search_links": decision_maker_links(business),
+        "opportunities": lead.opportunities.all(),
     }
     return render(request, "scout/lead_detail.html", context)
 
@@ -232,6 +274,7 @@ def business_create(request):
         business = form.save(commit=False)
         business.source = Business.Source.MANUAL
         business.save()
+        funnel.record_research(business.lead)
         messages.success(request, "Business added.")
         if request.POST.get("check_after"):
             _queue_checks(request, [business.pk])
@@ -287,6 +330,13 @@ def discover(request):
         "jobs": jobs,
         "refresh": any(j.active for j in jobs),
     })
+
+
+@login_required
+def jobs_partial(request):
+    """Just the Recent jobs table, polled by the Find businesses page while jobs run."""
+    jobs = Job.objects.all()[:10]
+    return render(request, "scout/partials/jobs.html", {"jobs": jobs, "refresh": any(j.active for j in jobs)})
 
 
 @login_required

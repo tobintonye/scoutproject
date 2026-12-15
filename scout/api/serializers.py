@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from scout.models import Business, CheckRun, Contact, Finding, Lead, OutreachMessage, Suppression
+from scout.models import Business, CheckRun, Contact, Finding, Lead, Opportunity, OutreachMessage, Person, Suppression
 from scout.services.outreach import audit_link
 
 
@@ -45,7 +45,8 @@ class LeadSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Lead
-        fields = ["id", "business", "score", "status", "next_follow_up", "notes", "last_checked_at", "latest_run", "audit_url"]
+        fields = ["id", "business", "score", "status", "next_follow_up", "discovery_call_at", "deal_value",
+                  "deal_currency", "notes", "last_checked_at", "latest_run", "audit_url"]
         read_only_fields = ["score", "last_checked_at"]
 
     def get_audit_url(self, obj):
@@ -76,4 +77,25 @@ class SuppressionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Suppression
         fields = ["id", "value", "reason", "created_at"]
+        read_only_fields = ["created_at"]
+
+
+class OpportunitySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Opportunity
+        fields = ["id", "source", "kind", "title", "company", "url", "location", "country", "remote", "posted_at",
+                  "deadline", "value_text", "score", "reasons", "matched", "suggested_offer", "status", "lead",
+                  "first_seen_at"]
+        read_only_fields = [f for f in fields if f != "status"]
+
+    def validate_status(self, value):
+        if value == Opportunity.Status.CONVERTED:
+            raise serializers.ValidationError("Convert an opportunity from its page in the app.")
+        return value
+
+
+class PersonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Person
+        fields = ["id", "business", "name", "role", "profile_url", "source_url", "notes", "created_at"]
         read_only_fields = ["created_at"]

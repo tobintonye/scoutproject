@@ -26,6 +26,7 @@ def status_badge(status):
         "won": "ok",
         "replied": "accent",
         "call_booked": "accent",
+        "proposal_sent": "accent",
         "do_not_contact": "hot",
         "lost": "",
     }.get(status, "")

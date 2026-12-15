@@ -11,6 +11,7 @@ class Business(models.Model):
         CSV = "csv", "CSV import"
         COMPANIES_HOUSE = "ch", "Companies House"
         MANUAL = "manual", "Added by hand"
+        OPPORTUNITY = "opportunity", "From an opportunity"
 
     class CompanyType(models.TextChoices):
         UNKNOWN = "unknown", "Unknown"
@@ -27,7 +28,7 @@ class Business(models.Model):
     country = models.CharField(max_length=2, help_text="Two-letter ISO code, e.g. GB, NG, US")
     phone = models.CharField(max_length=60, blank=True)
     website = models.URLField(max_length=500, blank=True)
-    source = models.CharField(max_length=10, choices=Source.choices, default=Source.MANUAL)
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.MANUAL)
     source_ref = models.CharField(max_length=120, blank=True, help_text="ID in the source, e.g. node/123")
     company_type = models.CharField(max_length=20, choices=CompanyType.choices, default=CompanyType.UNKNOWN)
     company_number = models.CharField(max_length=20, blank=True)
@@ -115,7 +116,8 @@ class Lead(models.Model):
         AUDITED = "audited", "Audited"
         CONTACTED = "contacted", "Contacted"
         REPLIED = "replied", "Replied"
-        CALL_BOOKED = "call_booked", "Call booked"
+        CALL_BOOKED = "call_booked", "Discovery call booked"
+        PROPOSAL_SENT = "proposal_sent", "Proposal sent"
         WON = "won", "Won"
         LOST = "lost", "Lost"
         DO_NOT_CONTACT = "do_not_contact", "Do not contact"
@@ -127,6 +129,11 @@ class Lead(models.Model):
     notes = models.TextField(blank=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)
     audit_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    discovery_call_at = models.DateTimeField(null=True, blank=True, help_text="Date and time of the discovery call")
+    deal_value = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+                                     help_text="Expected or agreed project value")
+    deal_currency = models.CharField(max_length=3, default="USD", blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -247,6 +254,7 @@ class Job(models.Model):
     class Kind(models.TextChoices):
         DISCOVER = "discover", "OpenStreetMap search"
         CHECK = "check", "Website checks"
+        COLLECT = "collect", "Opportunity collection"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -278,3 +286,129 @@ class Job(models.Model):
         if status in (self.Status.DONE, self.Status.FAILED):
             self.finished_at = timezone.now()
         self.save(update_fields=["status", "message", "finished_at"])
+
+
+class Person(models.Model):
+    """A decision-maker at a business: founder, CTO, operations manager..."""
+
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="people")
+    name = models.CharField(max_length=160)
+    role = models.CharField(max_length=160, blank=True)
+    profile_url = models.URLField(max_length=500, blank=True, help_text="Their LinkedIn or team-page profile")
+    source_url = models.URLField(max_length=500, help_text="Page where you found them")
+    notes = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "people"
+
+    def __str__(self):
+        return f"{self.name} ({self.role})" if self.role else self.name
+
+
+class Opportunity(models.Model):
+    """A public signal that an organisation has a problem software can solve."""
+
+    class Kind(models.TextChoices):
+        DEV_HIRING = "dev_hiring", "Hiring developers"
+        MANUAL_WORK = "manual_work", "Manual work to automate"
+        TENDER = "tender", "Tender"
+        HELP_REQUEST = "help_request", "Request for help"
+
+    class Status(models.TextChoices):
+        NEW = "new", "New"
+        INTERESTED = "interested", "Interested"
+        IGNORED = "ignored", "Ignored"
+        CONVERTED = "converted", "Converted to lead"
+
+    source = models.CharField(max_length=30, db_index=True)
+    external_id = models.CharField(max_length=200)
+    kind = models.CharField(max_length=20, choices=Kind.choices, db_index=True)
+    title = models.CharField(max_length=300)
+    company = models.CharField(max_length=200, blank=True)
+    url = models.URLField(max_length=800)
+    location = models.CharField(max_length=200, blank=True)
+    country = models.CharField(max_length=2, blank=True)
+    remote = models.BooleanField(default=False)
+    posted_at = models.DateTimeField(null=True, blank=True)
+    deadline = models.DateTimeField(null=True, blank=True)
+    value_text = models.CharField(max_length=120, blank=True, help_text="Salary, budget or contract value as published")
+    description = models.TextField(blank=True)
+    matched = models.JSONField(default=list, blank=True)
+    reasons = models.JSONField(default=list, blank=True)
+    score = models.PositiveSmallIntegerField(default=0, db_index=True)
+    suggested_offer = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW, db_index=True)
+    lead = models.ForeignKey(Lead, on_delete=models.SET_NULL, null=True, blank=True, related_name="opportunities")
+    first_seen_at = models.DateTimeField(default=timezone.now, db_index=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    digested_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-score", "-posted_at"]
+        verbose_name_plural = "opportunities"
+        constraints = [models.UniqueConstraint(fields=["source", "external_id"], name="unique_opportunity_per_source")]
+
+    def __str__(self):
+        return self.title
+
+    def get_absolute_url(self):
+        return reverse("scout:opportunity_detail", args=[self.pk])
+
+    @property
+    def source_label(self):
+        from scout.services.opportunities.registry import SOURCES
+
+        src = SOURCES.get(self.source)
+        return src.label if src else self.source
+
+
+class SourceState(models.Model):
+    """Last run of each opportunity source, shown on the Sources page."""
+
+    source = models.CharField(max_length=30, unique=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_ok = models.BooleanField(default=False)
+    last_found = models.PositiveIntegerField(default=0)
+    last_new = models.PositiveIntegerField(default=0)
+    last_message = models.TextField(blank=True)
+
+    def __str__(self):
+        return self.source
+
+
+class LeadEvent(models.Model):
+    """One step of the funnel reached by a lead, used for the weekly numbers."""
+
+    class Kind(models.TextChoices):
+        RESEARCHED = "researched", "Businesses researched"
+        PROBLEM = "problem", "Problems identified"
+        DECISION_MAKER = "decision_maker", "Decision-makers found"
+        MESSAGE = "message", "Personal messages sent"
+        FOLLOW_UP = "follow_up", "Follow-ups sent"
+        DISCOVERY = "discovery", "Discovery calls booked"
+        PROPOSAL = "proposal", "Proposals sent"
+        WON = "won", "Paid projects won"
+
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, null=True, blank=True, related_name="events")
+    opportunity = models.ForeignKey(Opportunity, on_delete=models.CASCADE, null=True, blank=True, related_name="events")
+    kind = models.CharField(max_length=20, choices=Kind.choices, db_index=True)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} at {self.at:%Y-%m-%d}"
+
+
+class DigestLog(models.Model):
+    sent_at = models.DateTimeField(default=timezone.now)
+    recipient = models.CharField(max_length=255)
+    opportunities = models.PositiveIntegerField(default=0)
+    ok = models.BooleanField(default=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-sent_at"]

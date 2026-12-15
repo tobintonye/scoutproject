@@ -2,7 +2,7 @@ import datetime as dt
 
 from django import forms
 
-from .models import Business, Contact, Lead, MessageTemplate, OutreachMessage, Suppression
+from .models import Business, Contact, Lead, MessageTemplate, Opportunity, OutreachMessage, Person, Suppression
 from .services.companies_house import SIC_CHOICES
 from .services.overpass import PRESET_CHOICES
 
@@ -29,6 +29,11 @@ class DiscoverForm(StyledMixin, forms.Form):
     )
     limit = forms.IntegerField(min_value=1, max_value=500, initial=100)
     check_after = forms.BooleanField(required=False, initial=True, label="Check the websites straight after importing")
+
+    def clean_area(self):
+        from .services.overpass import clean_place_name
+
+        return clean_place_name(self.cleaned_data["area"])
 
     def clean_country(self):
         value = self.cleaned_data["country"].strip().upper()
@@ -66,13 +71,71 @@ class NewCompaniesForm(StyledMixin, forms.Form):
 
 
 class LeadUpdateForm(StyledMixin, forms.ModelForm):
+    discovery_call_at = forms.DateTimeField(
+        required=False, label="Discovery call",
+        input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"],
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
+    )
+
     class Meta:
         model = Lead
-        fields = ["status", "next_follow_up", "notes"]
+        fields = ["status", "next_follow_up", "discovery_call_at", "deal_value", "deal_currency", "notes"]
+        labels = {"deal_value": "Deal value", "deal_currency": "Currency"}
         widgets = {
-            "next_follow_up": forms.DateInput(attrs={"type": "date"}),
+            "next_follow_up": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
             "notes": forms.Textarea(attrs={"rows": 4}),
         }
+
+    def clean_deal_currency(self):
+        return (self.cleaned_data.get("deal_currency") or "").strip().upper()[:3]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("status") == Lead.Status.CALL_BOOKED and not data.get("discovery_call_at"):
+            self.add_error("discovery_call_at", "Add the date and time of the call.")
+        return data
+
+
+class PersonForm(StyledMixin, forms.ModelForm):
+    class Meta:
+        model = Person
+        fields = ["name", "role", "profile_url", "source_url", "notes"]
+        labels = {"profile_url": "Profile (LinkedIn or team page)", "source_url": "Found on (URL)"}
+
+
+class ConvertForm(StyledMixin, forms.Form):
+    company = forms.CharField(max_length=255)
+    website = forms.CharField(max_length=500, required=False, help_text="Their own website, if you know it")
+    country = forms.CharField(max_length=2, help_text="Where the business is, two letters: GB, NG, US...")
+    city = forms.CharField(max_length=120, required=False)
+    check_website = forms.BooleanField(required=False, initial=True, label="Check their website too")
+
+    def clean_country(self):
+        value = self.cleaned_data["country"].strip().upper()
+        if len(value) != 2 or not value.isalpha():
+            raise forms.ValidationError("Use a two-letter country code.")
+        return value
+
+    def clean_website(self):
+        from .services.urls import normalize_url
+
+        return normalize_url(self.cleaned_data.get("website", ""))
+
+
+class OpportunityFilterForm(StyledMixin, forms.Form):
+    STATUS_CHOICES = [("open", "New and interested"), ("", "Any status")] + list(Opportunity.Status.choices)
+
+    q = forms.CharField(required=False, label="Search")
+    kind = forms.ChoiceField(choices=[("", "Any type")] + list(Opportunity.Kind.choices), required=False, label="Type")
+    source = forms.ChoiceField(choices=[], required=False)
+    status = forms.ChoiceField(choices=STATUS_CHOICES, required=False, initial="open")
+    min_score = forms.IntegerField(required=False, min_value=0, max_value=100, label="Min score")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .services.opportunities.registry import SOURCES
+
+        self.fields["source"].choices = [("", "Any source")] + [(k, v.label) for k, v in SOURCES.items()]
 
 
 class BusinessForm(StyledMixin, forms.ModelForm):

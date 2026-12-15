@@ -7,11 +7,12 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from scout import tasks
-from scout.models import Business, Contact, Job, Lead, Suppression
-from scout.services import compliance, outreach
+from scout.models import Business, Contact, Job, Lead, LeadEvent, Opportunity, Person, Suppression
+from scout.services import compliance, funnel, outreach
 
 from .serializers import (
-    BusinessSerializer, ContactSerializer, LeadSerializer, OutreachMessageSerializer, SuppressionSerializer,
+    BusinessSerializer, ContactSerializer, LeadSerializer, OpportunitySerializer, OutreachMessageSerializer,
+    PersonSerializer, SuppressionSerializer,
 )
 
 
@@ -110,3 +111,54 @@ class ContactViewSet(viewsets.ModelViewSet):
 class SuppressionViewSet(viewsets.ModelViewSet):
     serializer_class = SuppressionSerializer
     queryset = Suppression.objects.all()
+
+
+class OpportunityViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin,
+                         viewsets.GenericViewSet):
+    """Opportunities, best first. Filters: ?kind=tender&status=new&source=world_bank&min_score=50"""
+
+    serializer_class = OpportunitySerializer
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_queryset(self):
+        qs = Opportunity.objects.order_by("-score", "-posted_at")
+        p = self.request.query_params
+        for field in ("kind", "status", "source"):
+            if p.get(field):
+                qs = qs.filter(**{field: p[field]})
+        if p.get("min_score", "").isdigit():
+            qs = qs.filter(score__gte=int(p["min_score"]))
+        return qs
+
+    def perform_update(self, serializer):
+        from django.utils import timezone
+
+        opp = serializer.save()
+        if opp.status in (Opportunity.Status.INTERESTED, Opportunity.Status.IGNORED):
+            if not opp.reviewed_at:
+                opp.reviewed_at = timezone.now()
+                opp.save(update_fields=["reviewed_at"])
+            funnel.record(LeadEvent.Kind.RESEARCHED, opportunity=opp)
+
+
+class PersonViewSet(viewsets.ModelViewSet):
+    serializer_class = PersonSerializer
+
+    def get_queryset(self):
+        qs = Person.objects.all()
+        business = self.request.query_params.get("business")
+        if business and business.isdigit():
+            qs = qs.filter(business_id=int(business))
+        return qs
+
+
+class FunnelView(viewsets.ViewSet):
+    """This week's funnel against your targets."""
+
+    def list(self, request):
+        report = funnel.week_report()
+        return Response({
+            "week_start": report["start"],
+            "week_end": report["end"],
+            "steps": [{k: r[k] for k in ("key", "label", "done", "target")} for r in report["rows"]],
+        })

@@ -1,0 +1,45 @@
+{% extends "scout/base.html" %}
+{% block title %}Funnel{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Client acquisition funnel</h1>
+  <div class="muted small">This week: {{ current.start|date:"j M" }} to {{ current.end|date:"j M Y" }}. Change targets with FUNNEL_TARGETS in .env.</div></div>
+</div>
+
+<div class="card">
+  <h2>This week against your targets</h2>
+  {% for r in current.rows %}
+  <div class="funnel-row">
+    <div class="funnel-label">{{ r.label }}</div>
+    <div class="bar"><span style="width:{{ r.percent }}%"></span></div>
+    <div class="funnel-num"><strong>{{ r.done }}</strong> / {{ r.target }}</div>
+  </div>
+  {% endfor %}
+  <p class="small muted" style="margin-top:.8rem;">Counted automatically: researched when you review an opportunity or work on a lead; decision-maker when you add one; messages and follow-ups when you log them; calls, proposals and wins when you change a lead's status.</p>
+</div>
+
+<div class="grid half" style="margin-top:1rem;">
+  <div class="card">
+    <h2>Last 6 weeks</h2>
+    <table>
+      <thead><tr><th>Week of</th>{% for r in current.rows %}<th title="{{ r.label }}">{{ r.short }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for w in history %}
+        <tr><td class="small">{{ w.start|date:"j M" }}</td>{% for r in w.rows %}<td>{{ r.done }}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Deals in progress</h2>
+    {% for l in pipeline %}
+      <div style="margin-bottom:.4rem;"><a href="{{ l.get_absolute_url }}">{{ l.business.name }}</a>
+        <span class="badge {% if l.status == 'won' %}ok{% else %}accent{% endif %}">{{ l.get_status_display }}</span>
+        {% if l.deal_value %}<span class="small">{{ l.deal_value }} {{ l.deal_currency }}</span>{% endif %}
+        {% if l.discovery_call_at and l.status == "call_booked" %}<span class="small muted">call {{ l.discovery_call_at|date:"j M H:i" }}</span>{% endif %}
+      </div>
+    {% empty %}<p class="muted small">No discovery calls, proposals or wins yet.</p>{% endfor %}
+    {% if won_value %}<p style="margin-top:.6rem;"><strong>Won so far:</strong> {% for c, v in won_value %}{{ v }} {{ c }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  </div>
+</div>
+{% endblock %}
