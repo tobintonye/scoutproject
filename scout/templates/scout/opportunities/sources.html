@@ -4,28 +4,38 @@
 <p class="small"><a href="{% url 'scout:opportunity_list' %}">&larr; Opportunities</a></p>
 <div class="page-head">
   <div><h1>Sources and digest</h1>
-  <div class="muted small">Sources run by themselves every hour while the background worker is running. Each source is read only as often as its rules allow.</div></div>
+  <div class="muted small">Sources run by themselves every hour while the background worker is running. Each source waits between reads so you stay within its limits. You can read one yourself with Read now, at most once an hour (Remotive: every 6 hours).</div></div>
 </div>
 {% if worker_mode == "immediate" %}
 <ul class="checks"><li class="warn">Jobs run in immediate mode, so nothing runs on a schedule: no hourly collection and no daily digest. For automatic runs, set HUEY_IMMEDIATE=false in .env and keep <code>python manage.py run_huey -k thread -w 4 -f</code> running. You can still use Collect now and Send a digest now.</li></ul>
 {% endif %}
 <div class="card">
-  <table>
-    <thead><tr><th>Source</th><th>Status</th><th>Last read</th><th>Result</th><th>Saved</th></tr></thead>
+  <table class="stack">
+    <thead><tr><th>Source</th><th>Status</th><th>Last read</th><th>Result</th><th>Saved</th><th>Next read</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
-        <td><a href="{{ r.src.homepage }}" target="_blank" rel="noopener">{{ r.src.label }}</a><div class="small muted">{{ r.src.note }}</div></td>
-        <td>
+        <td class="title-cell"><a href="{{ r.src.homepage }}" target="_blank" rel="noopener">{{ r.src.label }}</a><div class="small muted">{{ r.src.note }}</div></td>
+        <td data-label="Status">
           {% if not r.enabled %}<span class="badge">Off</span>
           {% elif r.missing %}<span class="badge warm">Needs key</span>
           {% elif r.state and r.state.last_run_at and not r.state.last_ok %}<span class="badge hot">Failed</span>
           {% elif r.state and r.state.last_run_at %}<span class="badge ok">Working</span>
           {% else %}<span class="badge">Not run yet</span>{% endif %}
         </td>
-        <td class="small muted">{% if r.state.last_run_at %}{{ r.state.last_run_at|timesince }} ago{% else %}-{% endif %}</td>
-        <td class="small">{% if r.missing %}Add {{ r.missing|join:" and " }} to .env.{% else %}{{ r.state.last_message|default:"" }}{% endif %}</td>
-        <td>{{ r.count }}</td>
+        <td class="small muted" data-label="Last read">{% if r.state.last_run_at %}{{ r.state.last_run_at|timesince }} ago{% else %}-{% endif %}</td>
+        <td class="small" data-label="Result">{% if r.missing %}Add {{ r.missing|join:" and " }} to .env.{% else %}{{ r.state.last_message|default:"" }}{% endif %}</td>
+        <td data-label="Saved">{{ r.count }}</td>
+        <td class="small" data-label="Next read">
+          {% if r.can_read %}
+            {% if r.next_auto %}<div class="muted">Automatic after {{ r.next_auto|time:"H:i" }}</div>{% else %}<div class="muted">Due at the next hourly run</div>{% endif %}
+            {% if r.next_manual %}
+              <button type="button" class="secondary small-btn" disabled title="{% if r.src.strict %}This source allows only a few reads a day{% else %}Read less than an hour ago{% endif %}">Read now after {{ r.next_manual|time:"H:i" }}</button>
+            {% else %}
+              <form method="post" action="{% url 'scout:read_source_now' r.key %}" onsubmit="this.querySelector('button').disabled=true">{% csrf_token %}<button type="submit" class="secondary small-btn">Read now</button></form>
+            {% endif %}
+          {% else %}-{% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>

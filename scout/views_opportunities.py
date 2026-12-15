@@ -13,8 +13,9 @@ from django.views.decorators.http import require_POST
 
 from . import tasks
 from .forms import ConvertForm, OpportunityFilterForm
-from .models import Business, DigestLog, Job, Lead, LeadEvent, Opportunity, SourceState
+from .models import Business, DigestLog, Job, Lead, LeadEvent, Opportunity
 from .services import digest, funnel
+from .services.opportunities import collector
 from .services.opportunities.registry import SOURCES
 
 
@@ -55,6 +56,7 @@ def opportunity_list(request):
     )
     last_job = Job.objects.filter(kind=Job.Kind.COLLECT).first()
     return render(request, "scout/opportunities/list.html", {
+        "overview": collector.overview(),
         "form": form,
         "page": page,
         "querystring": query.urlencode(),
@@ -148,35 +150,40 @@ def opportunity_convert(request, pk):
 @login_required
 @require_POST
 def collect_now(request):
+    _start_collection(request, keys=None, label="Collection started by you")
+    return redirect("scout:opportunity_list")
+
+
+@login_required
+@require_POST
+def read_source_now(request, key):
+    source = SOURCES.get(key)
+    if not source:
+        messages.error(request, "Unknown source.")
+    else:
+        _start_collection(request, keys=[key], label=f"{source.label}: read by you")
+    return redirect(_safe_next(request, reverse("scout:sources")))
+
+
+def _start_collection(request, keys, label):
     if Job.objects.filter(kind=Job.Kind.COLLECT, status__in=[Job.Status.QUEUED, Job.Status.RUNNING]).exists():
-        messages.info(request, "A collection is already running.")
-        return redirect("scout:opportunity_list")
-    job = Job.objects.create(kind=Job.Kind.COLLECT, label="Collection started by you")
-    tasks.collect_task(job_id=job.pk)
+        messages.info(request, "A collection is already running. Refresh in a minute to see the result.")
+        return
+    job = Job.objects.create(kind=Job.Kind.COLLECT, label=label)
+    tasks.collect_task(job_id=job.pk, keys=keys, manual=True)
     job.refresh_from_db()
     if job.status == Job.Status.DONE:
-        messages.success(request, "Collection finished. " + job.message)
+        messages.success(request, "Finished. " + job.message)
     elif job.status == Job.Status.FAILED:
         messages.error(request, job.message)
     else:
-        messages.info(request, "Collection started. New opportunities appear here as it finishes; refresh in a minute.")
-    return redirect("scout:opportunity_list")
+        messages.info(request, "Started. Results appear when it finishes; refresh in a minute.")
 
 
 @login_required
 def sources(request):
     cfg = settings.SCOUT
-    states = {s.source: s for s in SourceState.objects.all()}
-    rows = []
-    for key, src in SOURCES.items():
-        state = states.get(key)
-        rows.append({
-            "src": src,
-            "enabled": key in cfg["OPPORTUNITY_SOURCES"],
-            "missing": src.missing(cfg),
-            "state": state,
-            "count": Opportunity.objects.filter(source=key).count(),
-        })
+    rows = collector.source_status()
     return render(request, "scout/opportunities/sources.html", {
         "rows": rows,
         "digest_to": cfg["DIGEST_TO"],

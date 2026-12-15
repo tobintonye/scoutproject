@@ -21,17 +21,17 @@
   </div>
 </div>
 
-<div class="grid two">
+<div class="grid two lead-layout">
   <div class="grid">
     {% for o in opportunities %}
-    <div class="card">
+    <div class="card m-order-1">
       <h2>The problem they posted</h2>
       <div><span class="badge kind-{{ o.kind }}">{{ o.get_kind_display }}</span> <a href="{{ o.get_absolute_url }}">{{ o.title }}</a></div>
       <div class="small muted" style="margin-top:.2rem;">via <a href="{{ o.url }}" target="_blank" rel="noopener">{{ o.source_label }}</a>{% if o.posted_at %} &middot; posted {{ o.posted_at|date:"j M Y" }}{% endif %}{% if o.deadline %} &middot; deadline {{ o.deadline|date:"j M Y" }}{% endif %}</div>
       <p class="small" style="margin:.5rem 0 0;"><strong>Suggested approach:</strong> {{ o.suggested_offer }}</p>
     </div>
     {% endfor %}
-    <div class="card">
+    <div class="card m-order-7">
       <h2>Findings</h2>
       {% if run %}
         <div class="muted small" style="margin-bottom:.6rem;">Checked {{ run.created_at|date:"j M Y, H:i" }} &middot; {{ run.final_url|default:run.checked_url|default:"no website" }}</div>
@@ -52,7 +52,7 @@
       {% endif %}
     </div>
 
-    <div class="card">
+    <div class="card m-order-4">
       <h2>Write and log outreach</h2>
       <p class="muted small">Pick a contact and template. The app fills the message and runs the pre-send checks. Send it from your own mailbox, then log it here.</p>
       <form method="post">
@@ -72,7 +72,7 @@
       </form>
     </div>
 
-    <div class="card">
+    <div class="card m-order-5">
       <h2>Outreach history</h2>
       {% for m in outreach_messages %}
         <div style="margin-bottom:.8rem;">
@@ -91,7 +91,7 @@
   </div>
 
   <div class="grid" style="align-content:start;">
-    <div class="card">
+    <div class="card m-order-6">
       <h2>Lead</h2>
       <form method="post">
         {% csrf_token %}<input type="hidden" name="action" value="update">
@@ -100,7 +100,7 @@
       </form>
     </div>
 
-    <div class="card">
+    <div class="card m-order-8">
       <h2>Business</h2>
       <dl class="kv">
         <dt>Phone</dt><dd>{{ business.phone|default:"-" }}</dd>
@@ -122,7 +122,7 @@
       {% endif %}
     </div>
 
-    <div class="card">
+    <div class="card m-order-2">
       <h2>Decision-makers</h2>
       <p class="muted small">Find the person who can say yes: founder, CEO, CTO, head of operations. Search by hand with these links, then record who you found and where.</p>
       <div class="actions" style="margin-bottom:.7rem;">
@@ -146,7 +146,7 @@
       </details>
     </div>
 
-    <div class="card">
+    <div class="card m-order-3">
       <h2>Contacts</h2>
       <p class="muted small">Copy published business contact details by hand from their own site, and record where you found them.</p>
       {% for c in contacts %}

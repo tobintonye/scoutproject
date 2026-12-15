@@ -251,12 +251,23 @@ def adzuna(client, cfg, since, sleep):
 HN = "https://hn.algolia.com/api/v1"
 
 
-def _latest_thread(client, title_words):
-    data = get_json(client, f"{HN}/search_by_date", {"tags": "story,author_whoishiring", "hitsPerPage": 20})
+def _latest_thread(client, phrase, title_words, now=None):
+    """Find the newest monthly 'Ask HN' thread whose title has all title_words.
+
+    Searched by title, not by poster: the monthly freelancer thread is no longer
+    posted by the whoishiring account. Threads older than 45 days are ignored so
+    an old month is never read again by mistake.
+    """
+    now = now or dt.datetime.now(dt.timezone.utc)
+    data = get_json(client, f"{HN}/search_by_date", {"query": phrase, "tags": "story", "hitsPerPage": 20})
     for hit in data.get("hits", []):
         title = (hit.get("title") or "").lower()
-        if all(w in title for w in title_words):
-            return hit
+        if not title.startswith("ask hn:") or not all(w in title for w in title_words):
+            continue
+        created = parse_date(hit.get("created_at"))
+        if created and (now - created).days > 45:
+            continue
+        return hit
     raise SourceError("could not find this month's thread")
 
 
@@ -268,7 +279,7 @@ def _thread_comments(client, story_id, sleep):
 
 def hn_hiring(client, cfg, since, sleep):
     """Ask HN: Who is hiring? Kept only when the post mentions one of your skills."""
-    story = _latest_thread(client, ["who is hiring"])
+    story = _latest_thread(client, "Who is hiring", ["who is hiring"])
     items = []
     for hit in _thread_comments(client, story["objectID"], sleep):
         text = clean_text(hit.get("comment_text"))
@@ -293,7 +304,7 @@ def hn_hiring(client, cfg, since, sleep):
 
 def hn_freelance(client, cfg, since, sleep):
     """Ask HN: Freelancer? Seeking freelancer? Only posts from people looking to hire a freelancer."""
-    story = _latest_thread(client, ["freelancer", "seeking freelancer"])
+    story = _latest_thread(client, "Seeking freelancer", ["freelancer?", "seeking freelancer"])
     items = []
     for hit in _thread_comments(client, story["objectID"], sleep):
         text = clean_text(hit.get("comment_text"))

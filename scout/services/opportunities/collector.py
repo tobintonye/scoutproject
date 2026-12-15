@@ -8,6 +8,7 @@ import time
 import httpx
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count
 from django.utils import timezone
 
 from scout.models import Opportunity, SourceState
@@ -35,11 +36,69 @@ def _duplicate_elsewhere(raw, source):
     return any(_norm(t) == title for t in candidates)
 
 
-def next_allowed(source, state, now):
+RETRY_AFTER_FAILURE_HOURS = 1
+MANUAL_GAP_HOURS = 1
+
+
+def next_allowed(source, state, now, manual=False):
+    """When this source may be read again, or None if it may be read now.
+
+    Automatic reads wait the source's full interval. A failed read waits only an
+    hour, so a fix or a passing outage is picked up quickly. A read you start
+    yourself ("Read now" or "Collect now") waits at most an hour, except for
+    sources whose own rules limit reads (strict), which always wait the full
+    interval.
+    """
     if not state or not state.last_run_at:
         return None
-    allowed = state.last_run_at + dt.timedelta(hours=source.min_hours)
+    hours = source.min_hours
+    if not state.last_ok:
+        hours = min(hours, RETRY_AFTER_FAILURE_HOURS)
+    if manual and not source.strict:
+        hours = min(hours, MANUAL_GAP_HOURS)
+    allowed = state.last_run_at + dt.timedelta(hours=hours)
     return allowed if allowed > now else None
+
+
+def source_status(now=None):
+    """One row per source for the pages: state, whether it failed, and when it can be read."""
+    cfg = settings.SCOUT
+    now = now or timezone.now()
+    states = {st.source: st for st in SourceState.objects.all()}
+    counts = dict(Opportunity.objects.values_list("source").annotate(n=Count("id")))
+    rows = []
+    for key, src in SOURCES.items():
+        state = states.get(key)
+        enabled = key in cfg["OPPORTUNITY_SOURCES"]
+        missing = src.missing(cfg)
+        ran = bool(state and state.last_run_at)
+        rows.append({
+            "key": key,
+            "src": src,
+            "enabled": enabled,
+            "missing": missing,
+            "state": state,
+            "count": counts.get(key, 0),
+            "failed": enabled and not missing and ran and not state.last_ok,
+            "next_auto": next_allowed(src, state, now) if enabled and not missing else None,
+            "next_manual": next_allowed(src, state, now, manual=True) if enabled and not missing else None,
+            "can_read": enabled and not missing,
+        })
+    return rows
+
+
+def overview(now=None):
+    """What the Opportunities page needs to warn about."""
+    rows = source_status(now)
+    active = [r for r in rows if r["can_read"]]
+    waits = [r["next_manual"] for r in active if r["next_manual"]]
+    return {
+        "failed": [r for r in rows if r["failed"]],
+        "needs_key": [r for r in rows if r["enabled"] and r["missing"]],
+        # Set only when Collect now would read nothing: the soonest it can read again.
+        "collect_again_at": min(waits) if active and len(waits) == len(active) else None,
+        "readable_now": sum(1 for r in active if not r["next_manual"]),
+    }
 
 
 @transaction.atomic
@@ -69,8 +128,11 @@ def _save(source_key, raw, value, matched, reasons, offer):
     return created
 
 
-def collect(keys=None, client=None, now=None, sleep=time.sleep, respect_intervals=True):
-    """Run the sources. Returns a list of per-source result dicts."""
+def collect(keys=None, client=None, now=None, sleep=time.sleep, respect_intervals=True, manual=False):
+    """Run the sources. Returns a list of per-source result dicts.
+
+    manual=True is for reads you start yourself: see next_allowed.
+    """
     cfg = settings.SCOUT
     now = now or timezone.now()
     since = now - dt.timedelta(days=cfg["OPPORTUNITY_MAX_AGE_DAYS"])
@@ -92,10 +154,13 @@ def collect(keys=None, client=None, now=None, sleep=time.sleep, respect_interval
                 state.last_ok = False
                 state.save()
                 continue
-            wait_until = next_allowed(source, state, now) if respect_intervals else None
+            wait_until = next_allowed(source, state, now, manual=manual) if respect_intervals else None
             if wait_until:
-                results.append({"source": key, "ok": True, "skipped": True,
-                                "message": f"Read recently; next read after {timezone.localtime(wait_until):%H:%M}."})
+                when = f"{timezone.localtime(wait_until):%H:%M}"
+                message = (f"Read recently; next read after {when}." if state.last_ok
+                           else f"Failed last time; will try again after {when}.")
+                results.append({"source": key, "ok": True, "skipped": True, "message": message,
+                                "wait_until": wait_until})
                 continue
             found = new = kept = 0
             try:
@@ -146,9 +211,19 @@ def purge(now=None):
 
 
 def summary(results):
+    """One plain sentence about a collection, for the page and the terminal."""
     new = sum(r.get("new", 0) for r in results)
-    failed = [r["source"] for r in results if not r["ok"] and not r["skipped"]]
-    text = f"{new} new opportunit{'y' if new == 1 else 'ies'}."
+    read = [r for r in results if not r["skipped"]]
+    failed = [r for r in read if not r["ok"]]
+    waiting = [r for r in results if r.get("wait_until")]
+    if not read and waiting:
+        soonest = min(r["wait_until"] for r in waiting)
+        text = ("Nothing was read: every source was read recently. "
+                f"The next one can be read after {timezone.localtime(soonest):%H:%M}.")
+    else:
+        text = f"{new} new opportunit{'y' if new == 1 else 'ies'}."
+        if waiting:
+            text += f" {len(waiting)} source{'s' if len(waiting) != 1 else ''} skipped because read recently."
     if failed:
-        text += " Failed: " + ", ".join(SOURCES[f].label for f in failed) + " (see Sources)."
+        text += " Failed: " + ", ".join(SOURCES[r["source"]].label for r in failed) + " (see Sources)."
     return text

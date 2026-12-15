@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 from scout.models import (
     Business, DigestLog, Job, Lead, LeadEvent, Opportunity, OutreachMessage, Person, SourceState,
 )
-from scout.services import digest, funnel
+from scout.services import digest, funnel, leads
 from scout.services.opportunities import collector, sources
 from scout.services.opportunities.base import RawOpportunity, clean_text, parse_date
 from scout.services.opportunities.registry import SOURCES
@@ -62,10 +62,6 @@ FIXTURES = {
          "description": "Typing invoices into Excel spreadsheets all day."},
         {"slug": "chef", "company_name": "Food", "title": "Chef", "tags": [], "url": "https://x/chef",
          "created_at": int(NOW.timestamp()), "description": "Cooking"},
-    ]},
-    ("hn.algolia.com", "/api/v1/search_by_date"): {"hits": [
-        {"objectID": "500", "title": "Ask HN: Freelancer? Seeking freelancer? (December 2026)"},
-        {"objectID": "400", "title": "Ask HN: Who is hiring? (December 2026)"},
     ]},
     ("contracts", "cf"): {"releases": [
         {"ocid": "ocds-b5fd17-1", "id": "3f2504e0-4f89-11d3-9a0c-0305e82c3301-1", "date": RECENT + "Z",
@@ -115,8 +111,26 @@ HN_FREELANCE = {"hits": [
 ]}
 
 
+HN_STORIES = {
+    "Who is hiring": {"hits": [
+        {"objectID": "399", "title": "Show HN: who is hiring tracker", "author": "someone", "created_at": RECENT + "Z"},
+        {"objectID": "400", "title": "Ask HN: Who is hiring? (December 2026)", "author": "whoishiring",
+         "created_at": RECENT + "Z"},
+    ]},
+    # The freelancer thread is posted by a person, not the whoishiring account.
+    "Seeking freelancer": {"hits": [
+        {"objectID": "500", "title": "Ask HN: Freelancer? Seeking freelancer? (December 2026)", "author": "jon_north",
+         "created_at": RECENT + "Z"},
+        {"objectID": "300", "title": "Ask HN: Freelancer? Seeking freelancer? (June 2026)", "author": "jon_north",
+         "created_at": "2026-06-01T15:34:02Z"},
+    ]},
+}
+
+
 def handler(request):
     host, path = request.url.host, request.url.path
+    if host == "hn.algolia.com" and path == "/api/v1/search_by_date":
+        return httpx.Response(200, json=HN_STORIES.get(request.url.params.get("query"), {"hits": []}))
     if host == "hn.algolia.com" and path == "/api/v1/search":
         tags = request.url.params.get("tags", "")
         return httpx.Response(200, json=HN_HIRING if "story_400" in tags else HN_FREELANCE)
@@ -210,6 +224,21 @@ class SourceParserTests(TestCase):
         items = self.run_source("hn_freelance")
         self.assertEqual([i.external_id for i in items], ["501"])
         self.assertEqual(items[0].kind, sources.HELP)
+
+    def test_hn_thread_found_by_title_whoever_posts_it(self):
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        story = sources._latest_thread(client, "Seeking freelancer", ["freelancer?", "seeking freelancer"])
+        self.assertEqual(story["objectID"], "500")
+        story = sources._latest_thread(client, "Who is hiring", ["who is hiring"])
+        self.assertEqual(story["objectID"], "400")
+
+    def test_hn_old_thread_is_not_used(self):
+        old = {"hits": [{"objectID": "300", "title": "Ask HN: Freelancer? Seeking freelancer? (June 2026)",
+                         "created_at": "2026-06-01T15:34:02Z"}]}
+        client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=old)))
+        with self.assertRaises(sources.SourceError):
+            sources._latest_thread(client, "Seeking freelancer", ["seeking freelancer"],
+                                   now=dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc))
 
     def test_contracts_finder_follows_pages_and_filters(self):
         items = self.run_source("contracts_finder")
@@ -328,6 +357,24 @@ class CollectorTests(TestCase):
         self.assertIn("ZeroDivisionError", results[0]["message"])
         self.assertTrue(results[1]["ok"])
 
+    def test_failed_source_retries_after_an_hour_not_full_interval(self):
+        broken = SOURCES["hn_freelance"].__class__(
+            "hn_freelance", "HN freelance", "https://news.ycombinator.com",
+            lambda *a: (_ for _ in ()).throw(sources.SourceError("could not find this month's thread")), ("help",),
+            min_hours=12)
+        now = timezone.now()
+        with mock.patch.dict(SOURCES, {"hn_freelance": broken}):
+            first = collector.collect(keys=["hn_freelance"], client=client(), sleep=no_sleep, now=now)
+            self.assertFalse(first[0]["ok"])
+            soon = collector.collect(keys=["hn_freelance"], client=client(), sleep=no_sleep,
+                                     now=now + dt.timedelta(minutes=10))
+            self.assertTrue(soon[0]["skipped"])
+            self.assertIn("Failed last time", soon[0]["message"])
+        later = collector.collect(keys=["hn_freelance"], client=client(), sleep=no_sleep,
+                                  now=now + dt.timedelta(minutes=61))
+        self.assertFalse(later[0]["skipped"])
+        self.assertTrue(later[0]["ok"], later)
+
     def test_cross_source_duplicate_skipped(self):
         Opportunity.objects.create(source="jobicy", external_id="z", kind="dev_hiring", url="https://x",
                                    title="Senior Django Developer (Contract)", company="Acme")
@@ -348,17 +395,21 @@ class CollectorTests(TestCase):
 
 @scout_settings(**SENDER)
 class FunnelTests(TestCase):
+    """Funnel steps are recorded by scout.services.leads, never by saving a model."""
+
+    def _counts(self):
+        return funnel.counts_for_week(funnel.week_start())
+
     def test_steps_recorded_once_per_lead(self):
         business = make_business(website="")
         lead = business.lead
         funnel.record_research(lead)
         funnel.record_research(lead)
-        Person.objects.create(business=business, name="Ada Obi", role="CEO", source_url="https://x/team")
-        OutreachMessage.objects.create(lead=lead)
-        OutreachMessage.objects.create(lead=lead, is_follow_up=True)
-        lead.status = Lead.Status.WON
-        lead.save()
-        counts = funnel.counts_for_week(funnel.week_start())
+        leads.add_person(Person(business=business, name="Ada Obi", role="CEO", source_url="https://x/team"))
+        leads.log_message(lead, OutreachMessage())
+        leads.log_message(lead, OutreachMessage(is_follow_up=True))
+        leads.set_status(lead, Lead.Status.WON)
+        counts = self._counts()
         self.assertEqual(counts[LeadEvent.Kind.RESEARCHED], 1)
         self.assertEqual(counts[LeadEvent.Kind.DECISION_MAKER], 1)
         self.assertEqual(counts[LeadEvent.Kind.MESSAGE], 1)
@@ -370,15 +421,45 @@ class FunnelTests(TestCase):
     def test_bulk_imports_do_not_count_as_research(self):
         for i in range(5):
             make_business(name=f"Map {i}", website="")
-        self.assertEqual(funnel.counts_for_week(funnel.week_start())[LeadEvent.Kind.RESEARCHED], 0)
+        self.assertEqual(self._counts()[LeadEvent.Kind.RESEARCHED], 0)
 
     def test_week_report_percent(self):
         lead = make_business(website="").lead
-        lead.status = Lead.Status.CALL_BOOKED
-        lead.save()
+        leads.set_status(lead, Lead.Status.CALL_BOOKED)
         row = next(r for r in funnel.week_report()["rows"] if r["key"] == "discovery")
         self.assertEqual(row["done"], 1)
         self.assertEqual(row["percent"], 33)
+
+    def test_plain_saves_record_nothing(self):
+        """No hidden side effects: saving models directly never touches the funnel."""
+        business = make_business(website="")
+        lead = business.lead
+        Person.objects.create(business=business, name="Ada Obi")
+        OutreachMessage.objects.create(lead=lead)
+        lead.status = Lead.Status.WON
+        lead.save()
+        self.assertFalse(LeadEvent.objects.exists())
+
+    def test_same_status_again_is_not_counted_twice(self):
+        lead = make_business(website="").lead
+        leads.set_status(lead, Lead.Status.CALL_BOOKED)
+        leads.set_status(lead, Lead.Status.CALL_BOOKED)
+        self.assertEqual(self._counts()[LeadEvent.Kind.DISCOVERY], 1)
+
+    def test_log_message_sets_contacted_and_follow_up_date(self):
+        lead = make_business(website="").lead
+        leads.log_message(lead, OutreachMessage())
+        lead.refresh_from_db()
+        self.assertEqual(lead.status, Lead.Status.CONTACTED)
+        self.assertIsNotNone(lead.next_follow_up)
+
+    def test_person_without_lead_is_saved(self):
+        business = make_business(website="")
+        Lead.objects.filter(business=business).delete()
+        business.refresh_from_db()
+        person = leads.add_person(Person(business=business, name="No Lead"))
+        self.assertIsNotNone(person.pk)
+        self.assertFalse(LeadEvent.objects.exists())
 
 
 @scout_settings(**SENDER, DIGEST_TO="me@example.com", DIGEST_HOUR=7, SITE_BASE_URL="https://scout.test")
@@ -532,6 +613,80 @@ class OpportunityPageTests(TestCase):
         week = api.get("/api/funnel/").json()
         self.assertEqual(week["steps"][0]["done"], 1)
         self.assertEqual(week["steps"][0]["target"], 40)
+
+
+class SourceWarningTests(TestCase):
+    """The pages say why nothing was read and let you retry, without the terminal."""
+
+    def setUp(self):
+        self._was = settings.HUEY.immediate
+        settings.HUEY.immediate = True
+        self.client.force_login(User.objects.create_user("tonye", password="pw-12345-long"))
+
+    def tearDown(self):
+        settings.HUEY.immediate = self._was
+
+    def _state(self, key, minutes_ago, ok=True, message="Read 5, kept 2 that fit, 2 new."):
+        SourceState.objects.update_or_create(source=key, defaults={
+            "last_run_at": timezone.now() - dt.timedelta(minutes=minutes_ago), "last_ok": ok, "last_message": message})
+
+    def test_manual_read_waits_an_hour_but_strict_source_waits_full_interval(self):
+        now = timezone.now()
+        self._state("jobicy", 30)
+        self._state("remotive", 90)
+        jobicy = SourceState.objects.get(source="jobicy")
+        remotive = SourceState.objects.get(source="remotive")
+        self.assertIsNotNone(collector.next_allowed(SOURCES["jobicy"], jobicy, now, manual=True))
+        self.assertIsNone(collector.next_allowed(SOURCES["jobicy"], jobicy, now + dt.timedelta(minutes=31), manual=True))
+        self.assertIsNotNone(collector.next_allowed(SOURCES["jobicy"], jobicy, now + dt.timedelta(minutes=31)))
+        self.assertIsNotNone(collector.next_allowed(SOURCES["remotive"], remotive, now, manual=True))
+
+    def test_failed_source_warning_on_opportunities_page(self):
+        self._state("hn_freelance", 70, ok=False, message="Failed: could not find this month's thread")
+        page = self.client.get(reverse("scout:opportunity_list"))
+        self.assertContains(page, "Hacker News: Seeking freelancer failed last time.")
+        self.assertContains(page, "Try again now")
+        self.assertContains(page, reverse("scout:read_source_now", args=["hn_freelance"]))
+
+    def test_failed_source_shows_retry_time_when_too_soon(self):
+        self._state("hn_freelance", 10, ok=False, message="Failed: could not find this month's thread")
+        page = self.client.get(reverse("scout:opportunity_list"))
+        self.assertContains(page, "It will try again by itself after")
+        self.assertNotContains(page, "Try again now")
+
+    @override_settings(SCOUT=cfg(OPPORTUNITY_SOURCES=["jobicy", "remotive"]))
+    def test_all_read_recently_explained(self):
+        self._state("jobicy", 10)
+        self._state("remotive", 10)
+        page = self.client.get(reverse("scout:opportunity_list"))
+        self.assertContains(page, "Every source was read recently")
+
+    def test_read_now_button_reads_one_source(self):
+        self._state("hn_freelance", 70, ok=False, message="Failed")
+        with mock.patch("scout.tasks.collector.collect",
+                        return_value=[{"source": "hn_freelance", "ok": True, "skipped": False,
+                                       "message": "Read 4, kept 2 that fit, 2 new.", "new": 2}]) as run:
+            response = self.client.post(reverse("scout:read_source_now", args=["hn_freelance"]), follow=True)
+        run.assert_called_once_with(keys=["hn_freelance"], manual=True)
+        self.assertContains(response, "Finished. 2 new opportunities.")
+        self.assertEqual(Job.objects.get().label, "Hacker News: Seeking freelancer: read by you")
+
+    def test_sources_page_shows_next_read_and_buttons(self):
+        self._state("jobicy", 10)
+        page = self.client.get(reverse("scout:sources"))
+        self.assertContains(page, "Next read")
+        self.assertContains(page, "Read now after")
+        self.assertContains(page, reverse("scout:read_source_now", args=["himalayas"]))
+
+    def test_unknown_source(self):
+        response = self.client.post(reverse("scout:read_source_now", args=["nope"]), follow=True)
+        self.assertContains(response, "Unknown source.")
+
+    def test_summary_when_nothing_read(self):
+        wait = timezone.now() + dt.timedelta(hours=2)
+        text = collector.summary([{"source": "jobicy", "ok": True, "skipped": True, "message": "", "wait_until": wait}])
+        self.assertIn("Nothing was read", text)
+        self.assertIn(timezone.localtime(wait).strftime("%H:%M"), text)
 
 
 @scout_settings(**SENDER, DIGEST_TO="me@example.com", DIGEST_HOUR=0)

@@ -14,6 +14,9 @@
     <div class="wrap">
       <a class="brand" href="{% url 'scout:dashboard' %}">Client Scout</a>
       {% if user.is_authenticated %}
+      <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Show menu">
+      <label for="nav-toggle" class="nav-button" aria-hidden="true"><span></span><span></span><span></span></label>
+      <div class="nav-panel">
       <nav class="nav">
         <a href="{% url 'scout:dashboard' %}" class="{% if url_name == 'dashboard' %}active{% endif %}">Dashboard</a>
         <a href="{% url 'scout:opportunity_list' %}" class="{% if 'opportunit' in url_name or url_name == 'sources' %}active{% endif %}">Opportunities</a>
@@ -23,7 +26,8 @@
         <a href="{% url 'scout:template_list' %}" class="{% if 'template' in url_name %}active{% endif %}">Templates</a>
         <a href="{% url 'scout:suppression_list' %}" class="{% if url_name == 'suppression_list' %}active{% endif %}">Opt-outs</a>
       </nav>
-      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="secondary small" type="submit">Log out</button></form>
+      <form method="post" action="{% url 'logout' %}" class="logout">{% csrf_token %}<button class="secondary small" type="submit">Log out</button></form>
+      </div>
       {% endif %}
     </div>
   </header>

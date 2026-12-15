@@ -21,7 +21,7 @@ from .forms import (
     NewCompaniesForm, OutreachForm, SuppressionForm, TemplateForm,
 )
 from .models import Business, CheckRun, Contact, Job, Lead, Opportunity, Person, MessageTemplate, OutreachMessage, Suppression
-from .services import compliance, funnel, outreach
+from .services import compliance, funnel, leads, outreach
 from .services.companies_house import SIC_PRESETS, CompaniesHouse, confirm_business, rows_from_new_companies
 from .services.importer import parse_csv, upsert_businesses
 from .services.overpass import PRESETS
@@ -135,13 +135,16 @@ def lead_detail(request, pk):
     contact_form = ContactForm(initial={"source_url": (lead.latest_run.contact_page_url if lead.latest_run else "") or business.website})
     outreach_form = OutreachForm(lead=lead)
     checks = None
+    old_status = lead.status  # read before a form writes new values onto the lead
 
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "update":
             update_form = LeadUpdateForm(request.POST, instance=lead)
             if update_form.is_valid():
-                update_form.save()
+                lead = update_form.save(commit=False)
+                leads.save_lead(lead, old_status=old_status)
+                update_form.save_m2m()
                 funnel.record_research(lead)
                 messages.success(request, "Lead updated.")
                 return redirect(lead)
@@ -159,7 +162,7 @@ def lead_detail(request, pk):
             if person_form.is_valid():
                 person = person_form.save(commit=False)
                 person.business = business
-                person.save()
+                leads.add_person(person)
                 messages.success(request, f"{person.name} added as a decision-maker.")
                 return redirect(lead)
         elif action == "delete_person":
@@ -173,9 +176,7 @@ def lead_detail(request, pk):
         elif action == "suppress_contact":
             contact = get_object_or_404(Contact, pk=request.POST.get("contact_id"), business=business)
             Suppression.objects.get_or_create(value=contact.value.lower(), defaults={"reason": f"Opted out ({business.name})"})
-            lead.status = Lead.Status.DO_NOT_CONTACT
-            lead.next_follow_up = None
-            lead.save()
+            leads.set_status(lead, Lead.Status.DO_NOT_CONTACT, next_follow_up=None)
             messages.success(request, f"{contact.value} added to the suppression list. Lead marked Do not contact.")
             return redirect(lead)
         elif action == "check_now":
@@ -189,9 +190,7 @@ def lead_detail(request, pk):
                 msg = outreach_form.save(commit=False)
                 checks = compliance.evaluate(lead, msg.contact, msg.channel, msg.is_follow_up)
                 if compliance.can_send(checks):
-                    msg.lead = lead
-                    msg.save()
-                    outreach.after_logged(lead, msg)
+                    leads.log_message(lead, msg)
                     messages.success(request, "Outreach logged.")
                     return redirect(lead)
                 messages.error(request, "Not logged: fix the blocking issues below first.")
@@ -199,9 +198,7 @@ def lead_detail(request, pk):
             msg = get_object_or_404(OutreachMessage, pk=request.POST.get("message_id"), lead=lead)
             msg.replied = True
             msg.save(update_fields=["replied"])
-            lead.status = Lead.Status.REPLIED
-            lead.next_follow_up = None
-            lead.save()
+            leads.set_status(lead, Lead.Status.REPLIED, next_follow_up=None)
             messages.success(request, "Marked as replied.")
             return redirect(lead)
 

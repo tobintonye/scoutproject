@@ -9,6 +9,7 @@ urlpatterns = [
     path("opportunities/", opp.opportunity_list, name="opportunity_list"),
     path("opportunities/collect/", opp.collect_now, name="collect_now"),
     path("opportunities/sources/", opp.sources, name="sources"),
+    path("opportunities/sources/<slug:key>/read/", opp.read_source_now, name="read_source_now"),
     path("opportunities/digest/", opp.send_digest_now, name="send_digest_now"),
     path("opportunities/<int:pk>/", opp.opportunity_detail, name="opportunity_detail"),
     path("opportunities/<int:pk>/action/", opp.opportunity_action, name="opportunity_action"),

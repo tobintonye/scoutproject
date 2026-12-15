@@ -16,6 +16,23 @@
   </div>
 </div>
 
+{% if overview.failed or overview.needs_key or overview.collect_again_at %}
+<ul class="checks">
+  {% for r in overview.failed %}
+  <li class="warn"><strong>{{ r.src.label }} failed last time.</strong> {{ r.state.last_message|default:"No reason given." }}{% if r.state.last_message and r.state.last_message|last != "." %}.{% endif %}
+    {% if r.next_manual %}It will try again by itself after {{ r.next_manual|time:"H:i" }}.
+    {% else %}<form method="post" action="{% url 'scout:read_source_now' r.key %}" class="inline-form">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button type="submit" class="secondary small-btn">Try again now</button></form>{% endif %}
+  </li>
+  {% endfor %}
+  {% if overview.collect_again_at %}
+  <li class="info">Every source was read recently, so Collect now has nothing to read until {{ overview.collect_again_at|time:"H:i" }}. You don't need to do anything: the worker keeps reading each source by itself when it is due.</li>
+  {% endif %}
+  {% if overview.needs_key %}
+  <li class="info">{{ overview.needs_key|length }} source{{ overview.needs_key|length|pluralize }} need{{ overview.needs_key|length|pluralize:"s," }} a free key: {% for r in overview.needs_key %}{{ r.src.label }}{% if not forloop.last %}, {% endif %}{% endfor %}. <a href="{% url 'scout:sources' %}">See Sources</a>.</li>
+  {% endif %}
+</ul>
+{% endif %}
+
 {% if worker_mode == "immediate" %}
 <ul class="checks"><li class="warn">Jobs run in immediate mode, so nothing runs on a schedule: no hourly collection and no daily digest. For automatic runs, set HUEY_IMMEDIATE=false in .env and keep <code>python manage.py run_huey -k thread -w 4 -f</code> running. You can still use Collect now and Send a digest now.</li></ul>
 {% endif %}

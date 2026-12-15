@@ -19,19 +19,19 @@
     <button class="secondary small" type="submit">Check selected websites</button>
     <span class="muted small">Re-runs the website checks for the ticked leads.</span>
   </div>
-  <table>
+  <table class="stack">
     <thead><tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=lead]').forEach(c=>c.checked=this.checked)"></th><th>Business</th><th>Category</th><th>Location</th><th>Type</th><th>Status</th><th>Score</th><th>Checked</th></tr></thead>
     <tbody>
     {% for lead in page %}
       <tr>
-        <td><input type="checkbox" name="lead" value="{{ lead.pk }}"></td>
-        <td><a href="{{ lead.get_absolute_url }}">{{ lead.business.name }}</a><div class="muted small">{{ lead.business.website|default:"No website" }}</div></td>
-        <td class="small">{{ lead.business.category }}</td>
-        <td class="small">{{ lead.business.city }} {{ lead.business.country }}</td>
-        <td class="small">{{ lead.business.get_company_type_display }}</td>
-        <td><span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span></td>
-        <td><span class="badge {{ lead.score|band }}">{{ lead.score }}</span></td>
-        <td class="small muted">{% if lead.last_checked_at %}{{ lead.last_checked_at|date:"j M" }}{% else %}Never{% endif %}</td>
+        <td class="pick"><input type="checkbox" name="lead" value="{{ lead.pk }}"></td>
+        <td class="title-cell"><a href="{{ lead.get_absolute_url }}">{{ lead.business.name }}</a><div class="muted small">{{ lead.business.website|default:"No website" }}</div></td>
+        <td class="small" data-label="Category">{{ lead.business.category }}</td>
+        <td class="small" data-label="Location">{{ lead.business.city }} {{ lead.business.country }}</td>
+        <td class="small" data-label="Type">{{ lead.business.get_company_type_display }}</td>
+        <td data-label="Status"><span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span></td>
+        <td data-label="Score"><span class="badge {{ lead.score|band }}">{{ lead.score }}</span></td>
+        <td class="small muted" data-label="Checked">{% if lead.last_checked_at %}{{ lead.last_checked_at|date:"j M" }}{% else %}Never{% endif %}</td>
       </tr>
     {% empty %}
       <tr><td colspan="8" class="muted">No leads match.</td></tr>

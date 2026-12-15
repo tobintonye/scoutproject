@@ -130,14 +130,14 @@ COLLECT_LOCK = lock_task("opportunity-collect")
 
 
 @db_task(retries=20, retry_delay=30)
-def collect_task(job_id=None, keys=None):
+def collect_task(job_id=None, keys=None, manual=False):
     job = _job(job_id)
     try:
         with COLLECT_LOCK:
             if job:
                 job.mark(Job.Status.RUNNING, "Reading opportunity sources...")
             try:
-                results = collector.collect(keys=keys)
+                results = collector.collect(keys=keys, manual=manual)
             except Exception as exc:
                 log.exception("Collection failed")
                 if job:
