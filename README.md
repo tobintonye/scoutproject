@@ -1,4 +1,4 @@
-# Website Health Scout
+# Client Scout (formerly Website Health Scout)
 
 Finds businesses in a city and industry, checks their websites, ranks them by
 problems you can fix, and helps you contact them one at a time without
@@ -69,6 +69,81 @@ checks finish (fine for batches of 20 to 50 sites).
 
 On macOS or Linux, use `source .venv/bin/activate` and `cp` instead of `copy`.
 
+
+## Client finder: the full acquisition funnel
+
+Client Scout runs the whole B2B funnel: research businesses, identify a real
+problem, find the decision-maker, send a personal message, follow up, book a
+discovery call, send a proposal and win the project.
+
+### Where opportunities come from
+
+| Signal | Sources | Key needed |
+|---|---|---|
+| Companies hiring Python, Django, Java, Spring or Kotlin developers | Remotive, Jobicy, Himalayas, Arbeitnow, Hacker News "Who is hiring?" | No |
+| Companies hiring for manual work you could automate | Arbeitnow, Adzuna | Adzuna: free |
+| Public tenders for software | Contracts Finder (UK), Find a Tender (UK), World Bank (worldwide, incl. Nigeria), SAM.gov (US) | SAM.gov: free |
+| People asking for a freelancer | Hacker News "Seeking freelancer" | No |
+| Websites with problems | The map search and website checker | No |
+
+Each opportunity is scored 0 to 100 against your skills (`SKILL_KEYWORDS`),
+with every point explained, and comes with a suggested approach. Only those
+scoring at least `OPPORTUNITY_MIN_SCORE` are kept.
+
+Left out on purpose: We Work Remotely (its terms forbid storing its data),
+and LinkedIn, Indeed and Upwork (their terms forbid automated collection).
+
+### Daily routine
+
+1. Open **Opportunities**. Mark each one Interested or Ignore (both count as
+   research in your funnel).
+2. For the good ones, click **Review and convert**, fill in the country, and
+   convert it to a lead.
+3. On the lead, use the search links under **Decision-makers** to find the
+   founder, CTO or manager by hand, and add them.
+4. Pick the matching template (contract offer, automation offer or direct
+   reply), make it personal, send it from your own mailbox, and log it.
+5. When they reply and agree to talk, set the status to **Discovery call
+   booked** with the date. Then **Proposal sent**, then **Won** with the deal value.
+6. Check **Funnel** to see this week against your targets.
+
+### Automatic runs and the digest
+
+With the background worker running (`HUEY_IMMEDIATE=false` and
+`python manage.py run_huey -k thread -w 4 -f`), the app checks every hour
+which sources are due and reads them, respecting each source's limits (for
+example Remotive at most 4 times a day). Once a day after `DIGEST_HOUR`, it
+emails `DIGEST_TO` the best new opportunities, follow-ups due, upcoming calls
+and the week's funnel. Without email settings the digest prints in the worker
+window. In immediate mode nothing runs on a schedule; use **Collect now** and
+**Send a digest now** instead.
+
+Command line:
+
+```powershell
+python manage.py collect_opportunities
+python manage.py collect_opportunities --source world_bank
+python manage.py send_digest --preview
+python manage.py send_digest
+```
+
+### Before selling this as a service
+
+Several sources allow use inside your own tool but not passing their data on
+to other people or job boards (Remotive, Jobicy, Himalayas, Arbeitnow).
+Check each source's terms before you offer this app to paying customers.
+
+## Check that everything works
+
+```powershell
+python manage.py scout_doctor
+python manage.py scout_doctor --area "Port Harcourt" --country NG --type school --radius 15
+```
+
+It tests the database, each map server (and shows what it answered), the
+website checker, and PageSpeed and Companies House if you set keys. Run it
+first whenever searches come back empty.
+
 ## Free keys worth getting
 
 - **PageSpeed Insights** (mobile speed score): create a key in Google Cloud
@@ -138,7 +213,7 @@ The browsable API is at http://127.0.0.1:8000/api/ when you are logged in.
 python manage.py test scout
 ```
 
-80 tests cover the checker (with simulated websites, no internet needed),
+137 tests cover the opportunity sources, scoring, collector, funnel and digest, the website checker (with simulated sites and APIs, no internet needed),
 scoring, discovery parsing, CSV import, Companies House matching, compliance
 rules, message rendering, pages, the audit PDF and the API.
 
@@ -159,8 +234,10 @@ rules, message rendering, pages, the audit PDF and the API.
   illegal in Australia and risky elsewhere.
 - It stores no Google Maps content. OpenStreetMap data is credited on every
   page (ODbL).
-- OpenStreetMap searches go to overpass.private.coffee first, then
-  ovp.dresel.systems (set `OVERPASS_URLS` to change them). Searches run one
+- OpenStreetMap searches go to overpass.private.coffee first, then the
+  ovp.dresel.systems database for the country's continent (set
+  `OVERPASS_URLS` to change them). Each job's result names the server that
+  answered and what went wrong on the others. Searches run one
   at a time; a busy server (429, 502, 503, 504) is retried twice with a pause
   before the next one is tried. The main overpass-api.de server is left out
   on purpose: its policy reserves it for OSM community use and discourages
