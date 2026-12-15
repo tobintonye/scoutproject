@@ -7,8 +7,8 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from scout import tasks
-from scout.models import Business, Contact, Job, Lead, LeadEvent, Opportunity, Person, Suppression
-from scout.services import compliance, funnel, outreach
+from scout.models import Business, Contact, Job, Lead, LeadEvent, Opportunity, OutreachMessage, Person, Suppression
+from scout.services import compliance, funnel, leads
 
 from .serializers import (
     BusinessSerializer, ContactSerializer, LeadSerializer, OpportunitySerializer, OutreachMessageSerializer,
@@ -41,6 +41,10 @@ class LeadViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Updat
 
     serializer_class = LeadSerializer
     http_method_names = ["get", "patch", "post", "head", "options"]
+
+    def perform_update(self, serializer):
+        old_status = serializer.instance.status
+        leads.record_status_change(serializer.save(), old_status)
 
     def get_queryset(self):
         qs = Lead.objects.select_related("business").order_by("-score", "business__name")
@@ -92,8 +96,7 @@ class LeadViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Updat
         )
         if not compliance.can_send(checks):
             return Response({"can_send": False, "checks": [asdict(c) for c in checks]}, status=status.HTTP_409_CONFLICT)
-        message = serializer.save(lead=lead)
-        outreach.after_logged(lead, message)
+        message = leads.log_message(lead, OutreachMessage(**serializer.validated_data))
         return Response(OutreachMessageSerializer(message).data, status=status.HTTP_201_CREATED)
 
 
@@ -143,6 +146,9 @@ class OpportunityViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
 class PersonViewSet(viewsets.ModelViewSet):
     serializer_class = PersonSerializer
+
+    def perform_create(self, serializer):
+        serializer.instance = leads.add_person(Person(**serializer.validated_data))
 
     def get_queryset(self):
         qs = Person.objects.all()

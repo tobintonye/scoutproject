@@ -140,3 +140,93 @@ pre.message { white-space: pre-wrap; background: var(--bg); padding: .75rem; bor
 .inline-form { display: inline; margin-left: .4rem; }
 .inline-form button { margin-top: 0; }
 button[disabled] { opacity: .55; cursor: not-allowed; }
+
+/* ---------------------------------------------------------------------------
+   Phones and small tablets
+   --------------------------------------------------------------------------- */
+.nav-toggle, .nav-button { display: none; }
+.nav-panel { display: flex; align-items: center; gap: 1.5rem; flex: 1; }
+img, video { max-width: 100%; height: auto; }
+.kv dd, .post-text, td { overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .topbar .wrap { flex-wrap: wrap; height: auto; min-height: 52px; gap: 0; padding-top: .35rem; padding-bottom: .35rem; }
+  .brand { flex: 1; padding: .4rem 0; }
+  .nav-button {
+    display: flex; flex-direction: column; justify-content: center; gap: 4px;
+    width: 44px; height: 40px; padding: 0 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 6px;
+  }
+  .nav-button span { display: block; height: 2px; background: var(--ink); border-radius: 2px; }
+  .nav-panel { display: none; flex-basis: 100%; flex-direction: column; align-items: stretch; gap: 0; padding: .4rem 0 .6rem; }
+  .nav-toggle:checked ~ .nav-panel { display: flex; }
+  .nav-toggle:focus-visible + .nav-button { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .nav { flex-direction: column; gap: 0; }
+  .nav a { padding: .7rem .25rem; border-bottom: 1px solid var(--line); font-size: 1rem; }
+  .nav a.active { font-weight: 600; }
+  .logout { padding-top: .7rem; }
+  .logout button { width: 100%; padding: .55rem; }
+}
+
+@media (max-width: 700px) {
+  body { font-size: 15px; }
+  main.wrap { padding-top: 1rem; }
+  .wrap { padding: 0 .85rem; }
+  h1 { font-size: 1.3rem; }
+  .card { padding: .9rem; }
+  .page-head { align-items: stretch; }
+  .page-head .actions { width: 100%; }
+  .page-head .actions > *, .page-head .actions form button { flex: 1; }
+  .page-head .actions .btn, .page-head .actions button { width: 100%; text-align: center; }
+  .filters, .filters-5 { grid-template-columns: 1fr 1fr; }
+  .filters .field:first-child { grid-column: 1 / -1; }
+  .filters > button { grid-column: 1 / -1; padding: .6rem; }
+  .grid.stats { grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .stat .num { font-size: 1.35rem; }
+  .kv { grid-template-columns: 1fr; gap: 0; }
+  .kv dt { margin-top: .5rem; font-size: .82rem; }
+  /* Bigger tap targets */
+  button, .btn { min-height: 40px; }
+  .btn.small, button.small, .small-btn { min-height: 34px; }
+  input, select, textarea { font-size: 16px; }  /* stops iPhone zooming into fields */
+  .opp .actions { width: 100%; }
+  .opp .actions > *, .opp .actions form { flex: 1 1 auto; }
+  .opp .actions button, .opp .actions .btn { width: 100%; }
+
+  /* Wide tables scroll sideways inside their card */
+  table:not(.stack) { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table:not(.stack) th, table:not(.stack) td { white-space: nowrap; }
+  table:not(.stack) td.wrap-ok { white-space: normal; min-width: 14rem; }
+
+  /* Lists of records become one card per row */
+  table.stack thead { display: none; }
+  table.stack, table.stack tbody { display: block; }
+  table.stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem .75rem; padding: .8rem 0; border-bottom: 1px solid var(--line); position: relative; }
+  table.stack tr:last-child { border-bottom: 0; }
+  table.stack td { display: block; padding: 0; border: 0; }
+  table.stack td[data-label]::before { content: attr(data-label); display: block; font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .02em; }
+  table.stack td.title-cell { grid-column: 1 / -1; font-weight: 600; }
+  table.stack td.title-cell .small, table.stack td.title-cell .muted { font-weight: 400; }
+  table.stack td.pick { position: absolute; right: 0; top: .8rem; }
+  table.stack tr:has(td.pick) td.title-cell { padding-right: 2rem; }
+  table.stack td[colspan] { grid-column: 1 / -1; }
+}
+/* Let grid and flex children shrink instead of pushing the page wider */
+.grid > *, .page-head > * { min-width: 0; }
+pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  /* Lead page on a phone: show cards in the order you work, not left column then right */
+  .lead-layout > .grid { display: contents; }
+  .lead-layout > .grid > .card { order: 20; }
+  .m-order-1 { order: 1 !important; } .m-order-2 { order: 2 !important; } .m-order-3 { order: 3 !important; }
+  .m-order-4 { order: 4 !important; } .m-order-5 { order: 5 !important; } .m-order-6 { order: 6 !important; }
+  .m-order-7 { order: 7 !important; } .m-order-8 { order: 8 !important; }
+}
+@media (max-width: 700px) {
+  .funnel-row .funnel-num { grid-row: 1; grid-column: 2; }
+  .page-head .actions > form { display: flex; }
+  .page-head .actions > * { display: flex; align-items: stretch; }
+  .page-head .actions .btn { display: flex; align-items: center; justify-content: center; }
+}
+@media (max-width: 700px) { .page-head .actions { align-items: stretch; } .page-head .actions button { height: 100%; } }
+.lead-layout > .grid { align-content: start; }

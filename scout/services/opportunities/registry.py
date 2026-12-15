@@ -16,13 +16,16 @@ class Source:
     min_hours: float = 6
     requires: tuple = field(default_factory=tuple)
     note: str = ""
+    # True when the source's own rules limit how often it may be read, so
+    # "Read now" must wait the full interval too (Remotive: 4 reads a day).
+    strict: bool = False
 
     def missing(self, cfg):
         return [name for name in self.requires if not cfg.get(name)]
 
 
 SOURCES = {src.key: src for src in [
-    Source("remotive", "Remotive", "https://remotive.com", s.remotive, (s.DEV,), min_hours=6,
+    Source("remotive", "Remotive", "https://remotive.com", s.remotive, (s.DEV,), min_hours=6, strict=True,
            note="Remote developer jobs. Listings arrive 24 hours late; read at most 4 times a day."),
     Source("jobicy", "Jobicy", "https://jobicy.com", s.jobicy, (s.DEV,),
            note="Remote jobs, searched with your developer terms."),
