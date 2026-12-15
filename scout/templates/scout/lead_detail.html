@@ -23,6 +23,14 @@
 
 <div class="grid two">
   <div class="grid">
+    {% for o in opportunities %}
+    <div class="card">
+      <h2>The problem they posted</h2>
+      <div><span class="badge kind-{{ o.kind }}">{{ o.get_kind_display }}</span> <a href="{{ o.get_absolute_url }}">{{ o.title }}</a></div>
+      <div class="small muted" style="margin-top:.2rem;">via <a href="{{ o.url }}" target="_blank" rel="noopener">{{ o.source_label }}</a>{% if o.posted_at %} &middot; posted {{ o.posted_at|date:"j M Y" }}{% endif %}{% if o.deadline %} &middot; deadline {{ o.deadline|date:"j M Y" }}{% endif %}</div>
+      <p class="small" style="margin:.5rem 0 0;"><strong>Suggested approach:</strong> {{ o.suggested_offer }}</p>
+    </div>
+    {% endfor %}
     <div class="card">
       <h2>Findings</h2>
       {% if run %}
@@ -112,6 +120,30 @@
         <button class="secondary small" type="submit" {% if not has_ch_key %}disabled title="Set COMPANIES_HOUSE_API_KEY in .env"{% endif %}>Confirm on Companies House</button>
       </form>
       {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Decision-makers</h2>
+      <p class="muted small">Find the person who can say yes: founder, CEO, CTO, head of operations. Search by hand with these links, then record who you found and where.</p>
+      <div class="actions" style="margin-bottom:.7rem;">
+        {% for label, url in search_links %}<a class="btn secondary small" href="{{ url }}" target="_blank" rel="noopener">{{ label }}</a>{% endfor %}
+      </div>
+      {% for p in people %}
+        <div style="margin-bottom:.55rem;">
+          <div><strong>{{ p.name }}</strong>{% if p.role %} <span class="muted small">{{ p.role }}</span>{% endif %}
+            {% if p.profile_url %}<a class="small" href="{{ p.profile_url }}" target="_blank" rel="noopener">profile</a>{% endif %}</div>
+          <div class="small muted">Found on <a href="{{ p.source_url }}" target="_blank" rel="noopener">{{ p.source_url|truncatechars:40 }}</a>{% if p.notes %} &middot; {{ p.notes }}{% endif %}</div>
+          <form method="post" style="margin-top:.2rem;">{% csrf_token %}<input type="hidden" name="action" value="delete_person"><input type="hidden" name="person_id" value="{{ p.pk }}"><button class="secondary small" type="submit">Remove</button></form>
+        </div>
+      {% empty %}<p class="muted small">No decision-maker recorded yet.</p>{% endfor %}
+      <details {% if person_form.errors %}open{% endif %}>
+        <summary class="small">Add a decision-maker</summary>
+        <form method="post" style="margin-top:.5rem;">
+          {% csrf_token %}<input type="hidden" name="action" value="add_person">
+          {% for field in person_form %}{% include "scout/_field.html" %}{% endfor %}
+          <button type="submit">Add</button>
+        </form>
+      </details>
     </div>
 
     <div class="card">

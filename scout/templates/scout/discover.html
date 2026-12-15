@@ -1,6 +1,5 @@
 {% extends "scout/base.html" %}
 {% block title %}Find businesses{% endblock %}
-{% block head %}{% if refresh %}<meta http-equiv="refresh" content="8">{% endif %}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>Find businesses</h1><div class="muted small">Three ways in: OpenStreetMap search, a CSV you built by hand, or new UK companies.</div></div>
@@ -31,22 +30,24 @@
   </div>
 </div>
 
-<div class="card" style="margin-top:1rem;">
-  <h2>Recent jobs</h2>
-  {% if refresh %}<p class="muted small">This page refreshes every few seconds while a job is running.</p>{% endif %}
-  <table>
-    <thead><tr><th>Job</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
-    <tbody>
-    {% for j in jobs %}
-      <tr>
-        <td>{{ j.label }}</td>
-        <td><span class="badge {% if j.status == 'done' %}ok{% elif j.status == 'failed' %}hot{% elif j.active %}warm{% endif %}">{{ j.get_status_display }}</span></td>
-        <td class="small">{{ j.message }}</td>
-        <td class="small muted">{{ j.created_at|timesince }} ago</td>
-      </tr>
-    {% empty %}<tr><td colspan="4" class="muted">No jobs yet.</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  <p class="small muted">If a job stays Queued, the worker is not running. Start it with <code>python manage.py run_huey -k thread -w 4 -f</code>, or set HUEY_IMMEDIATE=true in .env.</p>
+<div class="card" style="margin-top:1rem;" id="jobs" data-url="{% url 'scout:jobs_partial' %}">
+  {% include "scout/partials/jobs.html" %}
 </div>
+<script>
+  // While a job is queued or running, refresh only the jobs table every 3 seconds.
+  // The rest of the page (and anything you are typing) is left alone.
+  (function () {
+    const box = document.getElementById("jobs");
+    function active() { return box.querySelector("[data-active='1']") !== null; }
+    async function poll() {
+      if (!active()) return;
+      try {
+        const resp = await fetch(box.dataset.url, {headers: {"X-Requested-With": "fetch"}});
+        if (resp.ok) box.innerHTML = await resp.text();
+      } catch (e) { /* try again next tick */ }
+      setTimeout(poll, 3000);
+    }
+    setTimeout(poll, 3000);
+  })();
+</script>
 {% endblock %}

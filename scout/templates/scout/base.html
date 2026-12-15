@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Website Health Scout{% endblock %}</title>
+  <title>{% block title %}Client Scout{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'scout/app.css' %}">
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
   {% block head %}{% endblock %}
@@ -12,11 +12,13 @@
   {% with url_name=request.resolver_match.url_name %}
   <header class="topbar">
     <div class="wrap">
-      <a class="brand" href="{% url 'scout:dashboard' %}">Health Scout</a>
+      <a class="brand" href="{% url 'scout:dashboard' %}">Client Scout</a>
       {% if user.is_authenticated %}
       <nav class="nav">
         <a href="{% url 'scout:dashboard' %}" class="{% if url_name == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="{% url 'scout:opportunity_list' %}" class="{% if 'opportunit' in url_name or url_name == 'sources' %}active{% endif %}">Opportunities</a>
         <a href="{% url 'scout:lead_list' %}" class="{% if url_name == 'lead_list' or url_name == 'lead_detail' %}active{% endif %}">Leads</a>
+        <a href="{% url 'scout:funnel' %}" class="{% if url_name == 'funnel' %}active{% endif %}">Funnel</a>
         <a href="{% url 'scout:discover' %}" class="{% if url_name == 'discover' or url_name == 'import_csv' or url_name == 'new_companies' %}active{% endif %}">Find businesses</a>
         <a href="{% url 'scout:template_list' %}" class="{% if 'template' in url_name %}active{% endif %}">Templates</a>
         <a href="{% url 'scout:suppression_list' %}" class="{% if url_name == 'suppression_list' %}active{% endif %}">Opt-outs</a>

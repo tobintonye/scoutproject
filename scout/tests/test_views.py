@@ -157,7 +157,16 @@ class PageTests(ImmediateHueyMixin, TestCase):
                                                                      "limit": 10}, follow=True)
         task.assert_not_called()
         self.assertContains(response, "already queued or running")
-        self.assertContains(response, 'http-equiv="refresh"')
+        self.assertContains(response, 'data-active="1"')
+        partial = self.client.get(reverse("scout:jobs_partial"))
+        self.assertContains(partial, "Dentists in Leeds, GB")
+        self.assertNotContains(partial, "<html")
+
+    def test_lowercase_area_is_tidied(self):
+        with mock.patch("scout.tasks.discover_task") as task:
+            self.client.post(reverse("scout:discover"), {"area": "port harcourt", "country": "ng", "preset": "school", "limit": 5})
+        self.assertEqual(task.call_args.args[0], "Port Harcourt")
+        self.assertEqual(Job.objects.get(kind="discover").label, "Schools in Port Harcourt, NG")
 
     def test_discover_custom_tag_validation(self):
         response = self.client.post(reverse("scout:discover"), {"area": "Leeds", "country": "GB", "preset": "",

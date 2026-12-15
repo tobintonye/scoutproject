@@ -21,6 +21,52 @@ OVERPASS_JSON = {
 
 
 class OverpassTests(TestCase):
+    def setUp(self):
+        overpass._cooldown.clear()
+
+    def test_clean_place_name(self):
+        self.assertEqual(overpass.clean_place_name("port harcourt"), "Port Harcourt")
+        self.assertEqual(overpass.clean_place_name("LAGOS"), "Lagos")
+        self.assertEqual(overpass.clean_place_name("obio/akpor"), "Obio/Akpor")
+        self.assertEqual(overpass.clean_place_name(" McAllen "), "McAllen")
+
+    def test_overpass_error_page_moves_on_without_retrying(self):
+        page = (
+            '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+            '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html><head><title>OSM3S Response</title></head>'
+            '<body><p>The data included in this document is from www.openstreetmap.org.</p>'
+            '<p><strong style="color:#FF0000">Error</strong>: line 3: parse error: Unknown query clause</p></body></html>'
+        )
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.host)
+            if request.url.host == "broken.test":
+                return httpx.Response(200, text=page)
+            return httpx.Response(200, json=OVERPASS_JSON)
+
+        report = {}
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        with self.assertLogs("scout.overpass", level="WARNING"):
+            overpass.fetch("X", "amenity", "dentist", endpoints=["https://broken.test/api", "https://ok.test/api"],
+                           user_agent="t", client=client, sleep=lambda s: None, report=report)
+        self.assertEqual(calls, ["broken.test", "ok.test"])
+        self.assertIn("Error: line 3: parse error: Unknown query clause", report["failures"][0])
+
+        # The broken server is now tried last for a while.
+        calls.clear()
+        overpass.fetch("X", "amenity", "dentist", endpoints=["https://broken.test/api", "https://ok.test/api"],
+                       user_agent="t", client=client, sleep=lambda s: None)
+        self.assertEqual(calls, ["ok.test"])
+
+    def test_rate_limit_page_is_retried_on_same_server(self):
+        page = "<html><body><p><strong>Error</strong>: runtime error: open64: 0 Success /osm3s_osm_base Dispatcher_Client::request_read_and_idx::rate_limited. Please check /api/status</p></body></html>"
+        answers = [httpx.Response(200, text=page), httpx.Response(200, json=OVERPASS_JSON)]
+        client = httpx.Client(transport=httpx.MockTransport(lambda r: answers.pop(0)))
+        with self.assertLogs("scout.overpass", level="WARNING"):
+            rows = overpass.fetch("X", "amenity", "dentist", endpoints=["https://one.test/api"],
+                                  user_agent="t", client=client, sleep=lambda s: None)
+        self.assertEqual(len(rows), 2)
     def test_build_query(self):
         q = overpass.build_query('Manchester "City"', "amenity", "dentist", "gb", 50)
         self.assertIn('area["ISO3166-1"="GB"]', q)
@@ -68,12 +114,39 @@ class OverpassTests(TestCase):
 
         pauses = []
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        rows = overpass.fetch("Manchester", "amenity", "dentist", country="GB",
-                              endpoints=["https://busy.test/api", "https://spare.test/api"],
-                              user_agent="t", client=client, sleep=pauses.append)
+        with self.assertLogs("scout.overpass", level="WARNING"):
+            rows = overpass.fetch("Manchester", "amenity", "dentist", country="GB",
+                                  endpoints=["https://busy.test/api", "https://spare.test/api"],
+                                  user_agent="t", client=client, sleep=pauses.append)
         self.assertEqual(len(rows), 2)
         self.assertEqual(calls, ["busy.test"] * 3 + ["spare.test"])
         self.assertEqual(pauses, [5, 10])
+
+    def test_error_page_and_failed_query_are_retried_elsewhere(self):
+        calls = []
+
+        def handler(request):
+            calls.append(request.url.host)
+            if request.url.host == "html.test":
+                return httpx.Response(200, text="<html><body>Rate limit exceeded</body></html>")
+            if request.url.host == "remark.test":
+                return httpx.Response(200, json={"elements": [], "remark": "runtime error: Query timed out"})
+            return httpx.Response(200, json=OVERPASS_JSON)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        with self.assertLogs("scout.overpass", level="WARNING") as logs:
+            rows = overpass.fetch("X", "amenity", "dentist",
+                                  endpoints=["https://html.test/api", "https://remark.test/api", "https://ok.test/api"],
+                                  user_agent="t", client=client, sleep=lambda s: None, attempts=2)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(calls, ["html.test", "html.test", "remark.test", "remark.test", "ok.test"])
+        self.assertIn("Rate limit exceeded", "\n".join(logs.output))
+
+    def test_empty_result_is_not_an_error(self):
+        client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"elements": []})))
+        rows = overpass.fetch("Nowhere", "amenity", "dentist", endpoints=["https://ok.test/api"],
+                              user_agent="t", client=client, sleep=lambda s: None)
+        self.assertEqual(rows, [])
 
     def test_all_servers_fail(self):
         def handler(request):
@@ -82,7 +155,7 @@ class OverpassTests(TestCase):
             raise httpx.ConnectTimeout("timed out", request=request)
 
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        with self.assertRaises(overpass.OverpassError) as ctx:
+        with self.assertRaises(overpass.OverpassError) as ctx, self.assertLogs("scout.overpass", level="WARNING"):
             overpass.fetch("X", "amenity", "dentist", endpoints=["https://bad.test/api", "https://slow.test/api"],
                            user_agent="t", client=client, sleep=lambda s: None)
         message = str(ctx.exception)

@@ -1,0 +1,17 @@
+<h2>Recent jobs</h2>
+<div data-active="{% if refresh %}1{% else %}0{% endif %}"></div>
+{% if refresh %}<p class="muted small">Updating every few seconds while a job is queued or running.</p>{% endif %}
+<table>
+  <thead><tr><th>Job</th><th>Status</th><th>Result</th><th>Started</th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+    <tr>
+      <td>{{ j.label }}</td>
+      <td><span class="badge {% if j.status == 'done' %}ok{% elif j.status == 'failed' %}hot{% elif j.active %}warm{% endif %}">{{ j.get_status_display }}</span></td>
+      <td class="small">{{ j.message }}{% if j.status == 'done' and j.kind == 'discover' and 'Found' in j.message %} <a href="{% url 'scout:lead_list' %}">See leads</a>{% endif %}</td>
+      <td class="small muted">{{ j.created_at|timesince }} ago</td>
+    </tr>
+  {% empty %}<tr><td colspan="4" class="muted">No jobs yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+<p class="small muted"><strong>Queued</strong> means waiting for the worker (start it with <code>python manage.py run_huey -k thread -w 4 -f</code>) or for another search to finish. <strong>Running</strong> means searching the map, then checking each website.</p>
