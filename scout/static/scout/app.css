@@ -109,3 +109,28 @@ pre.message { white-space: pre-wrap; background: var(--bg); padding: .75rem; bor
 .audit .item h2 { font-size: 1.05rem; margin-bottom: .4rem; }
 .audit .item p { margin: .3rem 0; }
 @media print { .no-print { display: none; } body { background: #fff; } }
+
+/* Opportunities */
+.filters-5 { grid-template-columns: 2fr 1fr 1fr 1fr .7fr auto; }
+@media (max-width: 900px) { .filters-5 { grid-template-columns: 1fr 1fr; } }
+.opp { margin-bottom: .75rem; }
+.opp-head { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-bottom: .2rem; }
+.opp-title { font-weight: 600; color: var(--ink); }
+.badge.kind-dev_hiring { background: #eef2ff; color: #3730a3; }
+.badge.kind-manual_work { background: #fef3c7; color: #92400e; }
+.badge.kind-tender { background: #ecfdf3; color: #05603a; }
+.badge.kind-help_request { background: #fdf2fa; color: #9e165f; }
+.post-text { font-size: .92rem; max-height: 32rem; overflow: auto; white-space: normal; }
+.actions form { display: inline-flex; gap: .4rem; margin: 0; }
+
+/* Funnel */
+.funnel-row { display: grid; grid-template-columns: 14rem 1fr 5rem; gap: .8rem; align-items: center; margin-bottom: .55rem; }
+.funnel-label { font-size: .92rem; }
+.funnel-num { text-align: right; font-size: .92rem; }
+.bar { height: .6rem; background: var(--cold-soft); border-radius: 999px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+@media (max-width: 700px) { .funnel-row { grid-template-columns: 1fr 4rem; } .funnel-row .bar { grid-column: 1 / -1; } }
+.week-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .6rem; }
+.week-strip .cell { background: var(--bg); border-radius: 6px; padding: .5rem .6rem; }
+.week-strip .cell .n { font-weight: 700; font-size: 1.1rem; }
+.week-strip .cell .l { color: var(--muted); font-size: .78rem; line-height: 1.2; }
